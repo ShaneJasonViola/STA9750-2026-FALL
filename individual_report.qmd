@@ -1,0 +1,3277 @@
+---
+title: "How Does Prediction Accuracy Vary Across Sports?"
+subtitle: "STA 9750 | Final Individual Technical Report"
+author: "Shane Jason Viola"
+format:
+  html:
+    theme: cosmo
+    html-math-method: mathml
+    toc: true
+    toc-title: "On this page"
+    toc-depth: 2
+    code-fold: true
+    code-summary: "Show Code"
+    embed-resources: true
+    include-in-header:
+      text: |
+        <style>
+        :root {--pine:#014737; --mint:#00b67a; --ink:#112a23;}
+        body {color:var(--ink); line-height:1.62;}
+        #title-block-header {border-top:6px solid var(--mint); padding-top:1.4rem;}
+        h1,h2,h3 {color:var(--pine);}
+        main h2 {margin-top:2.4rem; border-bottom:1px solid #cdded7; padding-bottom:.4rem;}
+        a,details.code-fold>summary {color:#046646;}
+        details.code-fold>summary {font-weight:600; font-size:.93rem;}
+        .table {font-variant-numeric:tabular-nums;}
+        .table thead th {background:#014737; color:white; padding:.45rem .6rem;}
+        .table tbody tr:nth-child(even) {background:#f2f8f5;}
+        .cell-output-display {overflow-x:auto;}
+        @media print {nav,#quarto-margin-sidebar, details.code-fold {display:none;}
+        thead {display:table-header-group;}
+        tr, table, figure, .js-plotly-plot, .dash-metrics {break-inside:avoid;}
+        h2,h3,h4,caption {break-after:avoid;}
+        .dash-actions,.modebar {display:none!important;}
+        .prediction-dashboard .dash-table {min-width:0;font-size:9px;}
+        .prediction-dashboard .dash-table td,.prediction-dashboard .dash-table th {padding:3px;}
+        .prediction-dashboard {max-width:100%;box-sizing:border-box;overflow:visible;}
+        .prediction-dashboard .dash-scroll {overflow:visible;}}
+        </style>
+execute:
+  message: false
+  warning: false
+---
+
+## Introduction
+
+
+
+When are sports prediction markets most reliable, and what game and market conditions explain differences in their accuracy? To answer our group’s question, I wanted to start with the sport itself. If a basketball team and a tennis player each have a 70% chance of winning, how often do they actually win? And when we look at all the predictions, which sport has the lowest average error?
+
+We chose basketball (NBA), football (NFL), tennis (ATP and WTA), and mixed martial arts (UFC). This gave us two team sports and two individual sports. My question was how much prediction accuracy varied across the four sports.
+
+## Task 0 — Data Sources and Setup
+
+::: {.callout-note collapse="true" appearance="simple"}
+## Task 0: Data Sources and Setup
+
+### 0.1 Data Sources and Study Configuration
+
+Kalshi provided market prices and settlement results. I used ESPN to find start times and independently verify the winners.
+
+With `refresh_data <- FALSE`, the report reads the original CSV files. Change it to `TRUE` to collect updated data in a separate folder.
+
+The first download can take several hours. Later runs use the six files below. If R packages are missing, enable `install_missing_packages` once.
+
+```{r}
+#| label: setup
+#| code-summary: "Show Code — Load packages and configure presentation"
+# Both switches are FALSE for a normal offline render.
+refresh_data <- FALSE
+install_missing_packages <- FALSE
+
+required_packages <- c("dplyr", "tibble", "ggplot2", "knitr", "scales",
+                       "httr2", "digest", "plotly", "htmlwidgets", "htmltools")
+missing_packages <- required_packages[
+  !vapply(required_packages, requireNamespace, logical(1), quietly = TRUE)
+]
+if (length(missing_packages) && install_missing_packages) {
+  install.packages(missing_packages, repos = "https://cloud.r-project.org")
+}
+missing_packages <- required_packages[
+  !vapply(required_packages, requireNamespace, logical(1), quietly = TRUE)
+]
+if (length(missing_packages)) {
+  stop("Missing R packages: ", paste(missing_packages, collapse = ", "),
+       ". Install these packages once, or enable install_missing_packages.")
+}
+
+library(dplyr, warn.conflicts = FALSE)
+library(tibble)
+library(ggplot2)
+Sys.setenv(SQ1_OFFLINE = if (refresh_data) "0" else "1")
+show_table <- function(x, caption) {
+  knitr::kable(x, caption = caption, digits = 4,
+               row.names = FALSE, format.args = list(big.mark = ","))
+}
+pine <- "#014737"
+mint <- "#00B67A"
+chart_theme <- theme_minimal(base_size = 13) +
+  theme(panel.grid.minor = element_blank(),
+        plot.title = element_text(face = "bold", colour = pine))
+```
+
+```{r}
+#| label: sources
+#| code-summary: "Show Code — Define sources and study settings"
+series <- data.frame(
+  sport = c("NBA", "NFL", "Tennis", "Tennis", "UFC"),
+  tour = c("NBA", "NFL", "ATP", "WTA", "UFC"),
+  series = c("KXNBAGAME", "KXNFLGAME", "KXATPMATCH", "KXWTAMATCH", "KXUFCFIGHT"),
+  route = c("basketball/nba", "football/nfl", "tennis/atp", "tennis/wta", "mma/ufc")
+)
+kalshi <- "https://external-api.kalshi.com/trade-api/v2"
+espn <- "https://site.api.espn.com/apis/site/v2/sports"
+original_date <- as.Date("2026-12-10")
+analysis_date <- if (refresh_data) as.Date(Sys.time(), tz = "UTC") else original_date
+original_run <- file.path("data", "sq1", "full_analysis", as.character(original_date))
+run_dir <- if (refresh_data) file.path("data", "sq1", "refresh", as.character(analysis_date)) else original_run
+inventory_dir <- if (refresh_data) run_dir else file.path("data", "sq1", "inventory")
+if (refresh_data) dir.create(run_dir, recursive = TRUE, showWarnings = FALSE)
+full_cfg <- list(run = run_dir, raw = file.path(run_dir, "requests"),
+                 minutes = 1L, last = analysis_date - 1)
+series |>
+  mutate(sport = recode(sport,
+    "NBA" = "Basketball",
+    "NFL" = "Football",
+    "UFC" = "Mixed Martial Arts"
+  )) |>
+  rename(
+    Sport = sport,
+    Organization = tour,
+    `Kalshi Series` = series,
+    `ESPN API Route` = route
+  ) |>
+  show_table("Kalshi Market Series and ESPN Data Sources")
+```
+
+```{r}
+#| label: snapshot-preflight
+#| code-summary: "Show Code — Check the required local datasets"
+
+snapshot_paths <- c(
+  file.path(inventory_dir, "complete_market_inventory.csv"),
+  file.path(run_dir, c("complete_espn_inventory.csv", "complete_joined_events.csv",
+                       "complete_verified_events.csv", "complete_price_audit.csv",
+                       "complete_scored_events.csv"))
+)
+
+if (!refresh_data) {
+  missing <- snapshot_paths[!file.exists(snapshot_paths)]
+  if (length(missing)) {
+    stop("Offline mode: restore the missing CSV files in the project:\n",
+         paste(missing, collapse = "\n"),
+         "\nNo API requests were made.")
+  }
+  show_table(tibble(
+    Dataset = basename(snapshot_paths),
+    Directory = dirname(snapshot_paths),
+    `Size (MB)` = round(file.info(snapshot_paths)$size / 1024^2, 2)
+  ), "Saved datasets used by the offline report")
+}
+```
+
+### 0.2 Data Caching and Checkpoint Recovery
+
+To avoid starting over after a failed request, I saved successful responses and added checkpoints for each run.
+
+```{r}
+#| label: save-checkpoint
+#| code-summary: "Show Code — Save checkpoint"
+remember <- function(path, build) {
+  if (file.exists(path)) return(readRDS(path))
+  dir.create(dirname(path), showWarnings = FALSE, recursive = TRUE)
+  ans <- build()
+  tmp <- tempfile(tmpdir = dirname(path))
+  on.exit(unlink(tmp), add = TRUE)
+  saveRDS(ans, tmp)
+  if (!file.rename(tmp, path) && !file.exists(path)) stop("Could not save ", path)
+  ans
+}
+```
+
+```{r}
+#| label: request-cache
+#| code-summary: "Show Code — Request cache"
+fetch_json <- function(cfg, url, query, field, allow_404 = FALSE) {
+  key <- digest::digest(list(url, query), algo = "xxhash64")
+  path <- file.path(cfg$raw, paste0(key, ".rds"))
+  if (file.exists(path)) return(readRDS(path))
+  if (identical(Sys.getenv("SQ1_OFFLINE"), "1")) stop("Missing offline request: ", url)
+  req <- httr2::request(url) |> httr2::req_user_agent("STA9750-SQ1-research/1.0")
+  req <- do.call(httr2::req_url_query, c(list(req), query))
+  res <- req |> httr2::req_timeout(40) |> httr2::req_retry(max_tries = 4, retry_on_failure = TRUE) |>
+    httr2::req_error(is_error = function(resp) httr2::resp_status(resp) >= 400L &&
+                       !(allow_404 && httr2::resp_status(resp) == 404L)) |>
+    httr2::req_perform()
+  if (httr2::resp_status(res) == 404L) return(NULL)
+  body <- httr2::resp_body_json(res, simplifyVector = FALSE)
+  if (!field %in% names(body) || is.null(body[[field]])) stop("Missing field ", field, " in ", url)
+  remember(path, function() body)
+}
+```
+
+### 0.3 Data Storage and Standardization
+
+I converted the timestamps from both sources to Coordinated Universal Time (UTC) before comparing them.
+
+My goal was to use the price one hour before each event. A trade didn’t always take place at that exact time, so I allowed a window of one to two hours. For example, if I had prices from 65 and 90 minutes before a game, I used the one from 65 minutes before the game.
+
+```{r}
+#| label: csv-writer
+#| code-summary: "Show Code — Save CSV snapshots"
+write_snapshot <- function(x, path) {
+  if (file.exists(path)) return(invisible(path))
+  tmp <- tempfile(tmpdir = dirname(path))
+  on.exit(unlink(tmp), add = TRUE)
+  write.csv(x, tmp, row.names = FALSE, na = "", fileEncoding = "UTF-8")
+  if (!file.rename(tmp, path) && !file.exists(path)) stop("Could not save ", path)
+  invisible(path)
+}
+```
+
+```{r}
+#| label: utilities
+#| code-summary: "Show Code — Read snapshots, standardize timestamps and validate data"
+read_saved_csv <- function(path) {
+  if (!file.exists(path)) stop("Missing saved CSV: ", path)
+  header <- names(read.csv(path, nrows = 0, check.names = FALSE))
+  ids <- intersect(header, c("espn_id", "espn_event_id", "start_utc", "candle_utc", "settled", "Settled", "Created"))
+  read.csv(path, na.strings = "", check.names = FALSE,
+           colClasses = setNames(rep("character", length(ids)), ids))
+}
+
+value <- function(x, fallback = NA_character_) {
+  if (length(x) && !is.na(x[[1]]) && nzchar(as.character(x[[1]]))) as.character(x[[1]]) else fallback
+}
+epoch <- function(x) {
+  if (inherits(x, "POSIXt") || is.numeric(x)) return(as.numeric(x))
+  s <- sub("Z$", "", x)
+  s <- sub("^(.*T[0-9]{2}:[0-9]{2})$", "\\1:00", s)
+  as.numeric(as.POSIXct(strptime(chartr("T", " ", s), "%Y-%m-%d %H:%M:%OS", tz = "UTC")))
+}
+iso <- function(x) format(as.POSIXct(x, origin = "1970-01-01", tz = "UTC"),
+                          "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+day_start <- function(d) epoch(paste0(d, "T00:00:00Z"))
+
+validate_audit <- function(x) {
+  stopifnot(nrow(x) > 0, !anyNA(x$reason), !anyDuplicated(x$event_ticker))
+  scored <- filter(x, reason == "scored")
+  stopifnot(!anyNA(scored[c("start_utc","candle_utc","outcome","probability","brier")]),
+            !anyDuplicated(paste(scored$tour, scored$espn_id)),
+            all(scored$outcome %in% 0:1), all(between(scored$probability, 0, 1)),
+            all(between(scored$minutes_before, 60, 120)),
+            all(abs((epoch(scored$start_utc) - epoch(scored$candle_utc)) / 60 -
+                      scored$minutes_before) < 1e-6),
+            all(abs(scored$brier - (scored$probability - scored$outcome)^2) < 1e-10))
+  invisible(TRUE)
+}
+```
+
+:::
+
+
+## Task 1 — Data Acquisition
+
+::: {.callout-note collapse="true" appearance="simple"}
+## Task 1: Data Acquisition
+
+### 1.1 Kalshi Data Acquisition
+
+I requested recent and historical markets separately for all five organizations.
+
+An event ticker identifies the matchup. A market ticker identifies one side of that matchup. I used the date in the event ticker to help find the same matchup on ESPN.
+
+```{r}
+#| label: market-fields
+#| code-summary: "Show Code — Extract event dates from Kalshi tickers"
+
+ticker_date <- function(x) {
+  token <- sub("^[^-]+-", "", x)
+  valid <- grepl("^[0-9]{2}[A-Z]{3}[0-9]{2}", token)
+  month <- match(substr(token, 3, 5), toupper(month.abb))
+  out <- rep(as.Date(NA), length(token))
+  ok <- valid & !is.na(month)
+
+  out[ok] <- as.Date(
+    sprintf("20%s-%02d-%s",
+            substr(token[ok], 1, 2),
+            month[ok],
+            substr(token[ok], 6, 7)),
+    format = "%Y-%m-%d"
+  )
+
+  out
+}
+```
+
+Kalshi returns up to 1,000 contracts per request. I used the cursor from each response to request the next page, then removed duplicate market tickers.
+
+```{r}
+#| label: market-acquisition
+#| code-summary: "Show Code — Acquire and cache Kalshi market pages"
+
+acquire_markets <- function() {
+
+  parts <- lapply(seq_len(nrow(series)), function(i) {
+
+    bind_rows(lapply(c("Recent", "Historical"), function(tier) {
+
+      url <- paste0(
+        kalshi,
+        if (tier == "Recent") "/markets" else "/historical/markets"
+      )
+
+      query <- list(
+        series_ticker = series$series[i],
+        limit = 1000L
+      )
+
+      if (tier == "Recent") query$status <- "settled"
+
+      pages <- list()
+      seen <- character()
+
+      repeat {
+
+        body <- fetch_json(full_cfg, url, query, "markets")
+
+        pages[[length(pages) + 1L]] <- bind_rows(
+          lapply(body$markets, function(m) {
+
+            tibble(
+              Source = tier,
+              Event_Ticker = value(m$event_ticker),
+              Market_Ticker = value(m$ticker),
+              Title = value(m$title),
+              YES_Side = value(m$yes_sub_title, value(m$yes_subtitle)),
+              Status = value(m$status),
+              Result = value(m$result),
+              Created = value(m$created_time),
+              Settled = value(m$settlement_ts)
+            )
+
+          })
+        )
+
+        cursor <- value(body$cursor, "")
+
+        if (!nzchar(cursor)) break
+        if (cursor %in% seen) stop("Repeated market cursor")
+
+        seen <- c(seen, cursor)
+        query$cursor <- cursor
+      }
+
+      bind_rows(pages)
+
+    })) |>
+      mutate(
+        Sport = series$sport[i],
+        League = series$tour[i],
+        Series = series$series[i]
+      )
+  })
+
+  bind_rows(parts) |>
+    distinct(Market_Ticker, .keep_all = TRUE) |>
+    mutate(Event_Date = ticker_date(Event_Ticker))
+}
+
+market_path <- file.path(
+  inventory_dir,
+  "complete_market_inventory.csv"
+)
+
+if (refresh_data && !file.exists(market_path)) {
+  write_snapshot(acquire_markets(), market_path)
+}
+```
+
+```{r}
+#| label: market-snapshot
+#| code-summary: "Show Code — Load and validate Kalshi market records"
+
+complete_inventory <- read_saved_csv(
+  file.path(inventory_dir, "complete_market_inventory.csv")
+)
+
+complete_inventory$Event_Date <- as.Date(
+  complete_inventory$Event_Date
+)
+
+stopifnot(!anyDuplicated(complete_inventory$Market_Ticker))
+```
+
+### 1.2 ESPN Data Acquisition
+
+Kalshi might list a team by its city, while ESPN might include the team name. I kept several versions of each name, including abbreviations, to match the records.
+
+```{r}
+#| label: espn-fields
+#| code-summary: "Show Code — Define ESPN fields and participant names"
+
+side_labels <- function(a) {
+
+  person <- if (!is.null(a$team)) a$team else a$athlete
+
+  labels <- unique(
+    unlist(
+      person[c(
+        "displayName",
+        "fullName",
+        "shortDisplayName",
+        "location",
+        "name",
+        "nickname",
+        "abbreviation"
+      )],
+      use.names = FALSE
+    )
+  )
+
+  paste(
+    labels[!is.na(labels) & nzchar(labels)],
+    collapse = "|"
+  )
+}
+
+espn_template <- tibble(
+  tour = character(),
+  espn_event_id = character(),
+  espn_id = character(),
+  fixture = character(),
+  start_epoch = double(),
+  time_basis = character(),
+  valid_time = logical(),
+  a = character(),
+  b = character(),
+  a_labels = character(),
+  b_labels = character(),
+  a_win = logical(),
+  b_win = logical(),
+  final = logical(),
+  special_finish = logical()
+)
+```
+
+I separated tournaments into singles matches and UFC cards into individual fights. I flagged retirements, cancellations, and no contests.
+
+I used individual start times for basketball, football, and tennis. For MMA, ESPN provided the start of the UFC card.
+
+```{r}
+#| label: parse-espn
+#| code-summary: "Show Code — Extract and standardize ESPN competition records"
+
+parse_board <- function(body, tour, day) {
+
+  rows <- list()
+
+  for (e in body$events) {
+
+    comps <- e$competitions
+
+    if (tour %in% c("ATP", "WTA")) {
+
+      slug <- if (tour == "ATP") {
+        "mens-singles"
+      } else {
+        "womens-singles"
+      }
+
+      groups <- Filter(
+        function(g) identical(g$grouping$slug, slug),
+        e$groupings
+      )
+
+      comps <- unlist(
+        lapply(groups, "[[", "competitions"),
+        recursive = FALSE
+      )
+    }
+
+    for (match in comps) {
+
+      s <- match$competitors
+
+      if (length(s) != 2L || is.null(match$id)) next
+
+      stamp <- if (tour == "UFC") {
+        e$date
+      } else {
+        value(match$date, value(match$startDate))
+      }
+
+      epoch_start <- epoch(value(stamp))
+
+      if (
+        is.finite(epoch_start) &&
+        abs(epoch_start - day_start(day)) > 2 * 86400
+      ) next
+
+      stat <- match$status$type
+
+      notes <- paste(
+        vapply(match$notes, function(n) value(n$text, ""), ""),
+        collapse = " "
+      )
+
+      flags <- paste(
+        value(stat$name, ""),
+        value(stat$description, ""),
+        notes
+      )
+
+      special <- grepl(
+        "walkover|walk.over|retir(ed|ement)|no contest|cancel|abandon|defaulted",
+        flags,
+        ignore.case = TRUE
+      )
+
+      display <- function(x) {
+        value(
+          (if (is.null(x$team)) x$athlete else x$team)$displayName
+        )
+      }
+
+      rows[[length(rows) + 1L]] <- tibble(
+        tour = tour,
+        espn_event_id = value(e$id),
+        espn_id = value(match$id),
+        fixture = value(e$name),
+        start_epoch = epoch_start,
+
+        time_basis = if (tour == "UFC") {
+          "UFC card start"
+        } else {
+          "ESPN competition start"
+        },
+
+        valid_time = is.finite(epoch_start) &&
+          !identical(match$timeValid, FALSE) &&
+          grepl("T[0-9]{2}:[0-9]{2}", value(stamp, "")),
+
+        a = display(s[[1]]),
+        b = display(s[[2]]),
+        a_labels = side_labels(s[[1]]),
+        b_labels = side_labels(s[[2]]),
+        a_win = as.logical(value(s[[1]]$winner)),
+        b_win = as.logical(value(s[[2]]$winner)),
+        final = isTRUE(stat$completed),
+        special_finish = special
+      )
+    }
+  }
+
+  bind_rows(espn_template, rows)
+}
+```
+
+I requested daily ESPN scoreboards for each organization’s Kalshi date range, adding a day on either end where possible.
+
+```{r}
+#| label: espn-acquisition
+#| code-summary: "Show Code — Acquire and cache ESPN scoreboards"
+
+acquire_espn <- function(tour_id) {
+
+  remember(
+    file.path(run_dir, paste0("espn-", tour_id, ".rds")),
+
+    function() {
+
+      dates <- complete_inventory$Event_Date[
+        complete_inventory$League == tour_id
+      ]
+
+      dates <- dates[
+        !is.na(dates) &
+        dates <= full_cfg$last
+      ]
+
+      if (!length(dates)) return(espn_template)
+
+      days <- seq(
+        min(dates) - 1,
+        min(max(dates) + 1, analysis_date),
+        by = "day"
+      )
+
+      url <- paste0(
+        espn,
+        "/",
+        series$route[match(tour_id, series$tour)],
+        "/scoreboard"
+      )
+
+      bind_rows(
+        espn_template,
+
+        lapply(as.character(days), function(day) {
+
+          body <- fetch_json(
+            full_cfg,
+            url,
+            list(
+              dates = gsub("-", "", day),
+              limit = 100L
+            ),
+            "events"
+          )
+
+          parse_board(body, tour_id, day)
+        })
+
+      ) |>
+        distinct()
+    }
+  )
+}
+
+espn_path <- file.path(
+  run_dir,
+  "complete_espn_inventory.csv"
+)
+
+if (refresh_data && !file.exists(espn_path)) {
+
+  boards <- bind_rows(
+    lapply(series$tour, acquire_espn)
+  ) |>
+    distinct() |>
+    mutate(
+      sport = ifelse(
+        tour %in% c("ATP", "WTA"),
+        "Tennis",
+        tour
+      ),
+      start_utc = iso(start_epoch)
+    )
+
+  write_snapshot(boards, espn_path)
+}
+```
+
+```{r}
+#| label: espn-snapshot
+#| code-summary: "Show Code — Load ESPN competition records"
+
+full_boards <- read_saved_csv(
+  file.path(full_cfg$run, "complete_espn_inventory.csv")
+)
+```
+
+### 1.3 Data Acquisition Summary
+
+The code retries failed requests and saves the results. The table shows which information came from each source and how I used it.
+
+```{r}
+#| label: acquisition-summary
+#| code-summary: "Show Code — Summarize acquired data fields"
+
+acquisition_summary <- tribble(
+  ~Data, ~Source, ~Purpose,
+
+  "Market and event identifiers",
+  "Kalshi",
+  "Identify contracts and sporting events",
+
+  "Event dates",
+  "Kalshi",
+  "Determine historical coverage",
+
+  "Participant names",
+  "Both",
+  "Match corresponding events",
+
+  "Market status and settlement",
+  "Kalshi",
+  "Identify resolved contracts",
+
+  "Competition identifiers",
+  "ESPN",
+  "Identify individual competitions",
+
+  "Reference start times",
+  "ESPN",
+  "Establish the prediction window",
+
+  "Winners and completion status",
+  "ESPN",
+  "Verify actual outcomes",
+
+  "Special event conditions",
+  "ESPN",
+  "Identify potentially invalid events"
+)
+
+show_table(
+  acquisition_summary,
+  "Data Collected from Kalshi and ESPN"
+)
+```
+
+
+:::
+
+## Task 2 — Exploratory Data Analysis
+
+::: {.callout-note collapse="true" appearance="simple"}
+## Task 2: Exploratory Data Analysis
+
+### 2.1 Historical Kalshi Coverage
+
+I counted events and contracts separately because two contracts can represent the same game. This table includes the full inventory before I applied the cutoff.
+
+```{r}
+#| label: market-coverage
+#| code-summary: "Show Code — Summarize historical Kalshi coverage"
+
+historical_coverage <- complete_inventory |>
+  group_by(Sport, League) |>
+  summarise(
+    First = min(Event_Date, na.rm = TRUE),
+    Last = max(Event_Date, na.rm = TRUE),
+    Contracts = n_distinct(Market_Ticker),
+    Events = n_distinct(Event_Ticker),
+    .groups = "drop"
+  )
+
+kalshi_coverage_table <- historical_coverage |>
+  mutate(
+    Sport = recode(
+      Sport,
+      "NBA" = "Basketball",
+      "NFL" = "Football",
+      "UFC" = "Mixed Martial Arts"
+    )
+  ) |>
+  rename(
+    Organization = League,
+    `First Event` = First,
+    `Last Event` = Last
+  )
+
+kalshi_coverage_table <- bind_rows(
+  kalshi_coverage_table,
+
+  kalshi_coverage_table |>
+    summarise(
+      Sport = "Total",
+      Organization = "",
+      `First Event` = min(`First Event`),
+      `Last Event` = max(`Last Event`),
+      Contracts = sum(Contracts),
+      Events = sum(Events)
+    )
+)
+
+show_table(
+  kalshi_coverage_table,
+  "Historical Kalshi Market Coverage"
+)
+```
+
+
+### 2.2 Historical ESPN Coverage
+
+A tennis tournament counts as one parent event but can include dozens of matches. I counted both to show how much data was available.
+
+```{r}
+#| label: espn-coverage
+#| code-summary: "Show Code — Summarize historical ESPN coverage"
+
+full_espn_summary <- full_boards |>
+  group_by(sport, tour) |>
+  summarise(
+    `Parent Events` = n_distinct(espn_event_id),
+
+    Competitions = n_distinct(espn_id),
+
+    `Completed Competitions` = n_distinct(
+      espn_id[final %in% TRUE]
+    ),
+
+    `Missing Start Time IDs` = n_distinct(
+      espn_id[valid_time %in% FALSE]
+    ),
+
+    .groups = "drop"
+  )
+
+espn_coverage_table <- full_espn_summary |>
+  mutate(
+    sport = recode(
+      sport,
+      "NBA" = "Basketball",
+      "NFL" = "Football",
+      "UFC" = "Mixed Martial Arts"
+    )
+  ) |>
+  rename(
+    Sport = sport,
+    Organization = tour,
+    `Invalid Start Times` = `Missing Start Time IDs`
+  )
+
+espn_coverage_table <- bind_rows(
+  espn_coverage_table,
+
+  espn_coverage_table |>
+    summarise(
+      Sport = "Total",
+      Organization = "",
+      `Parent Events` = sum(`Parent Events`),
+      Competitions = sum(Competitions),
+      `Completed Competitions` = sum(`Completed Competitions`),
+      `Invalid Start Times` = sum(`Invalid Start Times`)
+    )
+)
+
+total_competitions <- sum(
+  full_espn_summary$Competitions
+)
+
+total_completed <- sum(
+  full_espn_summary$`Completed Competitions`
+)
+
+completion_rate <- round(
+  100 * total_completed / total_competitions,
+  2
+)
+
+invalid_start_times <- sum(
+  full_espn_summary$`Missing Start Time IDs`
+)
+
+show_table(
+  espn_coverage_table,
+  "Complete ESPN Historical Coverage"
+)
+```
+
+Of the `r format(total_competitions, big.mark = ",")` competitions I collected from ESPN, `r completion_rate`% were marked as completed. I also found `r invalid_start_times` competitions with invalid start times.
+
+### 2.3 Monthly Market Coverage
+
+I counted each matchup once. The charts use different vertical scales because some sports have far more events than others.
+
+```{r}
+#| label: monthly-coverage
+#| code-summary: "Show Code — Visualize monthly event availability"
+#| fig-width: 11
+#| fig-height: 6
+#| fig-align: center
+#| out-width: "100%"
+
+monthly_events <- complete_inventory |>
+  distinct(Sport, Event_Ticker, Event_Date) |>
+  filter(
+    !is.na(Event_Date),
+    Event_Date <= full_cfg$last
+  ) |>
+  count(
+    Sport,
+    Month = as.Date(format(Event_Date, "%Y-%m-01"))
+  )
+
+monthly_plot_data <- monthly_events |>
+  mutate(
+    Sport = recode(
+      Sport,
+      "NBA" = "Basketball",
+      "NFL" = "Football",
+      "UFC" = "Mixed Martial Arts"
+    )
+  )
+
+ggplot(
+  monthly_plot_data,
+  aes(x = Month, y = n)
+) +
+  geom_col(
+    fill = pine,
+    width = 25
+  ) +
+  facet_wrap(
+    ~Sport,
+    scales = "free_y",
+    ncol = 2
+  ) +
+  scale_x_date(
+    date_breaks = "3 months",
+    date_labels = "%b %Y"
+  ) +
+  scale_y_continuous(
+    labels = scales::label_comma()
+  ) +
+  chart_theme +
+  labs(
+    title = "Monthly Kalshi Market Coverage",
+    subtitle = "Number of unique sporting events by month",
+    x = NULL,
+    y = "Sporting Events",
+    caption = paste(
+      "Source: Kalshi API | Data through",
+      format(full_cfg$last, "%B %d, %Y")
+    )
+  ) +
+  theme(
+    axis.text.x = element_text(
+      angle = 45,
+      hjust = 1
+    ),
+    strip.text = element_text(
+      face = "bold",
+      size = 12,
+      colour = pine
+    ),
+    panel.grid.major.x = element_blank(),
+    panel.spacing = grid::unit(1.5, "lines"),
+    plot.caption = element_text(
+      colour = "gray40"
+    )
+  )
+```
+
+Basketball and football have clear offseason gaps. Tennis and MMA appear more regularly throughout the year. Section 5.5 checks whether the different coverage periods affected the rankings.
+
+:::
+
+## Task 3 — Data Preparation and Integration
+
+::: {.callout-note collapse="true" appearance="simple"}
+## Task 3: Data Preparation and Integration
+
+### 3.1 Data Preparation
+
+I kept finalized contracts with valid event dates through `r format(full_cfg$last, '%B %d, %Y')` that settled before the cutoff. For an event to qualify, I needed two different participants and two contracts. One had to settle as YES and the other as NO. This gave me one winner and one loser for each event.
+
+```{r}
+#| label: full-kalshi-preparation
+#| code-summary: "Show Code — Filter finalized contracts"
+
+display_sport <- function(x) {
+  recode(x,
+    "NBA" = "Basketball",
+    "NFL" = "Football",
+    "UFC" = "Mixed Martial Arts"
+  )
+}
+
+full_contracts <- complete_inventory |>
+  transmute(
+    sport = Sport,
+    tour = League,
+    series = Series,
+    ticker = Market_Ticker,
+    event_ticker = Event_Ticker,
+    side = YES_Side,
+    result = Result,
+    settled = Settled,
+    source = ifelse(
+      Source == "Historical",
+      "archive",
+      "recent"
+    ),
+    event_day = Event_Date,
+    status = Status
+  ) |>
+  filter(
+    !is.na(event_day),
+    event_day <= full_cfg$last,
+    is.finite(epoch(settled)),
+    epoch(settled) < day_start(analysis_date),
+    status == "finalized"
+  )
+
+full_contract_summary <- full_contracts |>
+  group_by(sport, tour) |>
+  summarise(
+    Contracts = n_distinct(ticker),
+    Events = n_distinct(event_ticker),
+    `First Event` = min(event_day),
+    `Last Event` = max(event_day),
+    .groups = "drop"
+  )
+
+show_table(
+  full_contract_summary |>
+    mutate(sport = display_sport(sport)) |>
+    rename(
+      Sport = sport,
+      Organization = tour
+    ),
+  "Kalshi Contracts Available for Historical Matching"
+)
+```
+
+```{r}
+#| label: full-eligible-events
+#| code-summary: "Show Code — Identify binary events"
+
+full_event_frame <- full_contracts |>
+  group_by(sport, tour, event_ticker) |>
+  summarise(
+    event_day = first(event_day),
+    Contracts = n_distinct(ticker),
+    YES_Results = sum(result == "yes", na.rm = TRUE),
+    NO_Results = sum(result == "no", na.rm = TRUE),
+    Missing_Labels = sum(is.na(side) | side == ""),
+    Unique_Sides = n_distinct(side, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  mutate(
+    Eligible = Contracts == 2 &
+      YES_Results == 1 &
+      NO_Results == 1 &
+      Missing_Labels == 0 &
+      Unique_Sides == 2
+  )
+
+eligible_contracts <- full_contracts |>
+  semi_join(
+    filter(full_event_frame, Eligible),
+    by = c("sport", "tour", "event_ticker")
+  )
+
+full_eligibility_summary <- full_event_frame |>
+  group_by(sport) |>
+  summarise(
+    `Total Events` = n(),
+    `Eligible Events` = sum(Eligible),
+    `Excluded Events` = sum(!Eligible),
+    `Eligibility (%)` = round(
+      100 * mean(Eligible), 2
+    ),
+    .groups = "drop"
+  )
+
+show_table(
+  bind_rows(
+    full_eligibility_summary,
+
+    full_eligibility_summary |>
+      summarise(
+        sport = "Total",
+        `Total Events` = sum(`Total Events`),
+        `Eligible Events` = sum(`Eligible Events`),
+        `Excluded Events` = sum(`Excluded Events`),
+        `Eligibility (%)` = round(
+          100 * `Eligible Events` / `Total Events`, 2
+        )
+      )
+  ) |>
+    mutate(sport = display_sport(sport)) |>
+    rename(Sport = sport),
+  "Events Eligible for ESPN Matching"
+)
+```
+
+### 3.2 Data Integration
+
+Since the two sources use different IDs, I matched both participants and the organization. I checked the event date and one day on either side.
+
+I accounted for spacing, accents, punctuation, and capitalization. I rejected ambiguous matches and cases where the same ESPN competition appeared twice.
+
+```{r}
+#| label: participant-labels
+#| code-summary: "Show Code — Standardize participant names"
+
+normalize <- function(x) {
+
+  ascii <- iconv(
+    x,
+    from = "UTF-8",
+    to = "ASCII//TRANSLIT",
+    sub = ""
+  )
+
+  gsub("[^a-z0-9]", "", tolower(ascii))
+}
+
+matches_side <- function(label, ticker, tour, aliases) {
+
+  fields <- normalize(
+    strsplit(aliases, "|", fixed = TRUE)[[1]]
+  )
+
+  keys <- normalize(label)
+
+  if (tour %in% c("NBA", "NFL")) {
+    keys <- c(
+      keys,
+      normalize(sub(".*-", "", ticker))
+    )
+  }
+
+  any(keys[!is.na(keys) & nzchar(keys)] %in% fields)
+}
+```
+
+```{r}
+#| label: match-one
+#| code-summary: "Show Code — Match and validate an individual event"
+
+join_event <- function(k, boards) {
+
+  k <- arrange(k, ticker)
+
+  row <- tibble(
+    sport = k$sport[1],
+    tour = k$tour[1],
+    series = k$series[1],
+    event_ticker = k$event_ticker[1],
+    event_day = as.character(k$event_day[1]),
+    ticker = k$ticker[1],
+    side = k$side[1],
+    opponent = k$side[2],
+    kalshi_result = k$result[1],
+    market_source = k$source[1],
+    settled = k$settled[1],
+    candidates = 0L,
+    pair_matches = 0L,
+    espn_id = NA_character_,
+    espn_event_id = NA_character_,
+    espn_side = NA_character_,
+    espn_opponent = NA_character_,
+    start_utc = NA_character_,
+    time_basis = NA_character_,
+    outcome = NA_integer_,
+    reason = "unmatched pair"
+  )
+
+  if (nrow(k) != 2L ||
+      anyNA(k$side) ||
+      anyDuplicated(k$ticker)) {
+
+    row$reason <- "incomplete or non-binary contract pair"
+    return(row)
+  }
+
+  if (is.na(k$event_day[1])) {
+    row$reason <- "unreadable ticker date"
+    return(row)
+  }
+
+  date_et <- as.Date(
+    as.POSIXct(
+      boards$start_epoch,
+      origin = "1970-01-01",
+      tz = "UTC"
+    ),
+    tz = "America/New_York"
+  )
+
+  pool <- boards[
+    which(
+      boards$tour == row$tour &
+        abs(as.integer(date_et - k$event_day[1])) <= 1
+    ),
+  ]
+
+  row$candidates <- n_distinct(pool$espn_id)
+
+  if (!nrow(pool)) {
+    row$reason <- "no dated ESPN candidates"
+    return(row)
+  }
+
+  side_test <- function(i, labels) {
+    vapply(
+      labels,
+      function(a) {
+        matches_side(
+          k$side[i],
+          k$ticker[i],
+          row$tour,
+          a
+        )
+      },
+      logical(1)
+    )
+  }
+
+  forward <- side_test(1, pool$a_labels) &
+    side_test(2, pool$b_labels)
+
+  reverse <- side_test(1, pool$b_labels) &
+    side_test(2, pool$a_labels)
+
+  rows <- which(forward | reverse)
+
+  if (!length(rows)) return(row)
+
+  row$pair_matches <- n_distinct(
+    pool$espn_id[rows]
+  )
+
+  if (
+    row$pair_matches != 1L ||
+      any(forward[rows] & reverse[rows])
+  ) {
+    row$reason <- "ambiguous ESPN pair"
+    return(row)
+  }
+
+  detail <- pool[rows, ] |>
+    transmute(
+      espn_id,
+      espn_event_id,
+      start_epoch,
+      time_basis,
+      valid_time,
+      side = ifelse(forward[rows], a, b),
+      opponent = ifelse(forward[rows], b, a),
+      winner = ifelse(forward[rows], a_win, b_win),
+      other_winner = ifelse(forward[rows], b_win, a_win),
+      final,
+      special_finish
+    ) |>
+    distinct()
+
+  if (nrow(detail) != 1L) {
+    row$reason <- "conflicting ESPN records"
+    return(row)
+  }
+
+  row$espn_id <- detail$espn_id
+  row$espn_event_id <- detail$espn_event_id
+  row$espn_side <- detail$side
+  row$espn_opponent <- detail$opponent
+  row$start_utc <- iso(detail$start_epoch)
+  row$time_basis <- detail$time_basis
+
+  if (!detail$valid_time) {
+
+    row$reason <- "unconfirmed ESPN time"
+
+  } else if (
+    is.finite(epoch(row$settled)) &&
+      epoch(row$settled) < detail$start_epoch
+  ) {
+
+    row$reason <- "Kalshi settled before ESPN start"
+
+  } else if (!detail$final || detail$special_finish) {
+
+    row$reason <- "nonstandard or unfinished event"
+
+  } else if (
+    is.na(detail$winner) ||
+      is.na(detail$other_winner) ||
+      detail$winner == detail$other_winner
+  ) {
+
+    row$reason <- "no decisive ESPN winner"
+
+  } else if (
+    !identical(sort(as.character(k$result)), c("no", "yes"))
+  ) {
+
+    row$reason <- "non-binary Kalshi settlement"
+
+  } else {
+
+    row$outcome <- as.integer(detail$winner)
+
+    agrees <- identical(
+      row$outcome,
+      as.integer(row$kalshi_result == "yes")
+    )
+
+    row$reason <- if (agrees) {
+      "ready for price"
+    } else {
+      "settlement disagreement"
+    }
+  }
+
+  row
+}
+```
+
+```{r}
+#| label: match-all
+#| code-summary: "Show Code — Match all events and flag duplicate competitions"
+
+join_sources <- function(contracts, boards) {
+
+  if (!nrow(contracts)) {
+    stop("No settled markets in this window.")
+  }
+
+  joined <- bind_rows(
+    lapply(
+      split(contracts, contracts$event_ticker),
+      join_event,
+      boards = boards
+    )
+  )
+
+  id <- paste(joined$tour, joined$espn_id)
+
+  repeated <- !is.na(joined$espn_id) &
+    (
+      duplicated(id) |
+        duplicated(id, fromLast = TRUE)
+    )
+
+  joined$reason[repeated] <- "ESPN competition used twice"
+
+  joined
+}
+```
+
+```{r}
+#| label: match-acquisition
+#| code-summary: "Show Code — Build matched event snapshot"
+
+join_path <- file.path(
+  run_dir,
+  "complete_joined_events.csv"
+)
+
+if (refresh_data && !file.exists(join_path)) {
+  write_snapshot(
+    join_sources(eligible_contracts, full_boards),
+    join_path
+  )
+}
+```
+
+```{r}
+#| label: full-kalshi-espn-join
+#| code-summary: "Show Code — Load and validate event matches"
+
+full_joined <- read_saved_csv(
+  file.path(full_cfg$run, "complete_joined_events.csv")
+)
+
+stopifnot(
+  !anyDuplicated(full_joined$event_ticker),
+  setequal(
+    full_joined$event_ticker,
+    eligible_contracts$event_ticker
+  )
+)
+```
+
+### 3.3 Outcome Verification
+
+A match means I found the same matchup on ESPN. To verify it, I also needed a valid start time, a normally completed event, and agreement on the winner. Both rates use eligible Kalshi events as the denominator.
+```{r}
+#| label: full-match-summary
+#| code-summary: "Show Code — Calculate match and verification rates"
+
+full_match_summary <- full_joined |>
+  group_by(sport) |>
+  summarise(
+    `Eligible Kalshi Events` = n(),
+
+    `ESPN Matched` = sum(
+      !is.na(espn_id) &
+        reason != "ESPN competition used twice"
+    ),
+
+    `Verified Outcomes` = sum(
+      reason == "ready for price"
+    ),
+
+    .groups = "drop"
+  ) |>
+  mutate(
+    Unmatched = `Eligible Kalshi Events` -
+      `ESPN Matched`,
+
+    `Match (%)` = round(
+      100 * `ESPN Matched` /
+        `Eligible Kalshi Events`,
+      2
+    ),
+
+    `Verified (%)` = round(
+      100 * `Verified Outcomes` /
+        `Eligible Kalshi Events`,
+      2
+    )
+  )
+
+show_table(
+  bind_rows(
+    full_match_summary,
+
+    full_match_summary |>
+      summarise(
+        sport = "Total",
+        `Eligible Kalshi Events` = sum(`Eligible Kalshi Events`),
+        `ESPN Matched` = sum(`ESPN Matched`),
+        `Verified Outcomes` = sum(`Verified Outcomes`),
+        Unmatched = sum(Unmatched),
+
+        `Match (%)` = round(
+          100 * `ESPN Matched` / `Eligible Kalshi Events`, 2
+        ),
+
+        `Verified (%)` = round(
+          100 * `Verified Outcomes` / `Eligible Kalshi Events`, 2
+        )
+      )
+  ) |>
+    mutate(sport = display_sport(sport)) |>
+    rename(Sport = sport),
+  "Kalshi and ESPN Matching Results"
+)
+```
+
+```{r}
+#| label: verified-acquisition
+#| code-summary: "Show Code — Save verified outcomes"
+
+verified_path <- file.path(
+  run_dir,
+  "complete_verified_events.csv"
+)
+
+if (refresh_data && !file.exists(verified_path)) {
+
+  write_snapshot(
+    filter(full_joined, reason == "ready for price"),
+    verified_path
+  )
+}
+```
+
+```{r}
+#| label: full-verified-matches
+#| code-summary: "Show Code — Load and verify matched outcomes"
+
+full_verified <- read_saved_csv(
+  file.path(full_cfg$run, "complete_verified_events.csv")
+)
+
+stopifnot(
+  !anyDuplicated(full_verified$event_ticker),
+
+  setequal(
+    full_verified$event_ticker,
+    full_joined$event_ticker[
+      full_joined$reason == "ready for price"
+    ]
+  ),
+
+  !anyNA(full_verified$espn_id),
+  !anyNA(full_verified$start_utc),
+  !anyNA(full_verified$outcome),
+  all(full_verified$outcome %in% c(0, 1)),
+
+  !anyDuplicated(
+    paste(
+      full_verified$tour,
+      full_verified$espn_id
+    )
+  )
+)
+
+show_table(
+  full_verified |>
+    count(sport, name = "Verified Events") |>
+    mutate(sport = display_sport(sport)) |>
+    rename(Sport = sport),
+  "Events Ready for Historical Price Acquisition"
+)
+```
+
+### 3.4 Historical Price Selection
+
+I sorted the two contracts by ticker and used the first one. This way, the winner had no influence on which side I selected. I then looked at the closing prices for each minute in the window and used the last valid price. A closing price of 70 cents represented a 70% chance of winning for the selected side.
+
+If the selected contract had no usable price in that window, I left the event out rather than using a price closer to the start.
+
+```{r}
+#| label: candle-fields
+#| code-summary: "Show Code — Extract one-minute candlestick prices"
+
+price_template <- tibble(
+  end = double(),
+  p = double()
+)
+
+read_candles <- function(body) {
+
+  bind_rows(
+    price_template,
+
+    lapply(body$candlesticks, function(x) {
+
+      tibble(
+        end = as.numeric(value(x$end_period_ts)),
+        p = as.numeric(
+          value(x$price$close_dollars, value(x$price$close))
+        )
+      )
+    })
+  )
+}
+```
+
+```{r}
+#| label: candle-window
+#| code-summary: "Show Code — Locate prices within the prediction window"
+
+window_prices <- function(cfg, row, old) {
+
+  start <- epoch(row$start_utc)
+
+  lo <- start - 7200
+  hi <- start - 3600
+
+  if (!is.null(old)) {
+
+    covered <- filter(
+      old$coverage,
+      ticker == row$ticker,
+      Start_TS <= lo,
+      End_TS >= hi
+    )
+
+    if (nrow(covered)) {
+
+      vals <- filter(
+        old$prices,
+        ticker == row$ticker
+      ) |>
+        transmute(
+          end = epoch(candle_time_utc),
+          p = as.numeric(price_close)
+        )
+
+      return(
+        list(
+          rows = filter(vals, between(end, lo, hi)),
+          source = "legacy candles"
+        )
+      )
+    }
+  }
+
+  recent <- paste0(
+    kalshi,
+    "/series/",
+    row$series,
+    "/markets/",
+    row$ticker,
+    "/candlesticks"
+  )
+
+  archive <- paste0(
+    kalshi,
+    "/historical/markets/",
+    row$ticker,
+    "/candlesticks"
+  )
+
+  urls <- c(
+    recent = recent,
+    archive = archive
+  )
+
+  if (identical(row$market_source, "archive")) {
+    urls <- rev(urls)
+  }
+
+  query <- list(
+    start_ts = floor(lo),
+    end_ts = ceiling(hi),
+    period_interval = cfg$minutes
+  )
+
+  for (tier in names(urls)) {
+
+    body <- fetch_json(
+      cfg,
+      urls[[tier]],
+      query,
+      "candlesticks",
+      allow_404 = TRUE
+    )
+
+    if (is.null(body)) next
+
+    if (!identical(body$ticker, row$ticker)) {
+      stop("Ticker mismatch for ", row$ticker)
+    }
+
+    vals <- read_candles(body)
+
+    return(
+      list(
+        rows = filter(vals, between(end, lo, hi)),
+        source = tier
+      )
+    )
+  }
+
+  stop(
+    "Neither Kalshi tier returned the market ",
+    row$ticker,
+    ". Earlier requests are saved."
+  )
+}
+```
+
+```{r}
+#| label: last-price
+#| code-summary: "Show Code — Select the price closest to one hour"
+
+price_event <- function(cfg, row, old) {
+
+  row$candle_utc <- NA_character_
+  row$minutes_before <- NA_real_
+  row$probability <- NA_real_
+  row$candles_in_window <- NA_integer_
+  row$valid_closes <- NA_integer_
+  row$candle_source <- NA_character_
+
+  if (row$reason != "ready for price") return(row)
+
+  ans <- window_prices(cfg, row, old)
+
+  rows <- ans$rows
+
+  valid <- rows |>
+    filter(
+      is.finite(p),
+      between(p, 0, 1)
+    ) |>
+    distinct() |>
+    arrange(desc(end))
+
+  row$candle_source <- ans$source
+  row$candles_in_window <- nrow(rows)
+  row$valid_closes <- nrow(valid)
+
+  if (!nrow(valid)) {
+
+    row$reason <- if (nrow(rows)) {
+      "no valid trade close"
+    } else {
+      "no candle in window"
+    }
+
+    return(row)
+  }
+
+  if (sum(valid$end == valid$end[1]) > 1L) {
+    row$reason <- "conflicting closes at chosen time"
+    return(row)
+  }
+
+  row$candle_utc <- iso(valid$end[1])
+
+  row$minutes_before <- (
+    epoch(row$start_utc) - valid$end[1]
+  ) / 60
+
+  row$probability <- valid$p[1]
+
+  row$reason <- "scored"
+
+  row
+}
+```
+
+```{r}
+#| label: price-acquisition
+#| code-summary: "Show Code — Reuse historical prices and acquire missing events"
+
+audit_path <- file.path(
+  run_dir,
+  "complete_price_audit.csv"
+)
+
+scored_path <- file.path(
+  run_dir,
+  "complete_scored_events.csv"
+)
+
+if (refresh_data && !file.exists(audit_path)) {
+
+  old_path <- file.path(
+    original_run,
+    "complete_price_audit.csv"
+  )
+
+  old <- if (file.exists(old_path)) {
+    read_saved_csv(old_path)
+  } else {
+    NULL
+  }
+
+  if (!is.null(old)) validate_audit(old)
+
+  keys <- function(x) {
+    paste(
+      x$ticker,
+      x$start_utc,
+      x$outcome,
+      sep = "|"
+    )
+  }
+
+  old_index <- if (is.null(old)) {
+    rep(NA_integer_, nrow(full_verified))
+  } else {
+    match(keys(full_verified), keys(old))
+  }
+
+  price_fields <- c(
+    "candle_utc",
+    "minutes_before",
+    "probability",
+    "candles_in_window",
+    "valid_closes",
+    "candle_source",
+    "reason"
+  )
+
+  audit <- bind_rows(
+    lapply(seq_len(nrow(full_verified)), function(i) {
+
+      row <- full_verified[i, ]
+
+      j <- old_index[i]
+
+      if (
+        !is.na(j) &&
+          old$reason[j] == "scored" &&
+          old$candle_interval_minutes[j] == full_cfg$minutes
+      ) {
+
+        row[price_fields] <- old[j, price_fields]
+
+      } else {
+
+        key <- digest::digest(
+          list(row, full_cfg$minutes, "60-120"),
+          algo = "xxhash64"
+        )
+
+        row <- remember(
+          file.path(
+            run_dir,
+            "price_checkpoints",
+            paste0(key, ".rds")
+          ),
+
+          function() {
+            price_event(full_cfg, row, old = NULL)
+          }
+        )
+      }
+
+      mutate(
+        row,
+        brier = (probability - outcome)^2,
+        candle_interval_minutes = full_cfg$minutes
+      )
+    })
+  )
+
+  validate_audit(audit)
+
+  stopifnot(
+    setequal(
+      audit$event_ticker,
+      full_verified$event_ticker
+    )
+  )
+
+  write_snapshot(audit, audit_path)
+}
+
+if (refresh_data && !file.exists(scored_path)) {
+
+  write_snapshot(
+    filter(
+      read_saved_csv(audit_path),
+      reason == "scored"
+    ),
+    scored_path
+  )
+}
+
+Sys.setenv(SQ1_OFFLINE = "1")
+```
+
+### 3.5 Prediction Coverage
+
+Once I verified an event, could I find a usable price? I divided the number of scored events by the number of verified events to get the coverage rate.
+
+```{r}
+#| label: price-validation
+#| code-summary: "Show Code — Load and validate scored events"
+
+full_price_audit <- read_saved_csv(
+  file.path(full_cfg$run, "complete_price_audit.csv")
+)
+
+full_scored <- read_saved_csv(
+  file.path(full_cfg$run, "complete_scored_events.csv")
+)
+
+validate_audit(full_price_audit)
+validate_audit(full_scored)
+
+# Check that the scored snapshot agrees with its audit and verified outcomes.
+audit_rows <- full_price_audit[match(full_scored$event_ticker,
+                                    full_price_audit$event_ticker), ]
+verified_rows <- full_verified[match(full_scored$event_ticker,
+                                    full_verified$event_ticker), ]
+stopifnot(
+  all(full_scored$reason == "scored"),
+  all(audit_rows$reason == "scored"),
+  identical(as.character(full_scored$ticker), as.character(audit_rows$ticker)),
+  identical(as.character(full_scored$start_utc), as.character(verified_rows$start_utc)),
+  all(full_scored$outcome == verified_rows$outcome),
+  all(abs(full_scored$probability - audit_rows$probability) < 1e-10),
+  all(full_scored$candle_utc == audit_rows$candle_utc)
+)
+
+stopifnot(
+  nrow(full_price_audit) == nrow(full_verified),
+
+  !anyDuplicated(full_price_audit$event_ticker),
+  !anyDuplicated(full_scored$event_ticker),
+
+  setequal(
+    full_price_audit$event_ticker,
+    full_verified$event_ticker
+  ),
+
+  setequal(
+    full_scored$event_ticker,
+    full_price_audit$event_ticker[
+      full_price_audit$reason == "scored"
+    ]
+  )
+)
+
+full_price_coverage <- full_price_audit |>
+  group_by(sport) |>
+  summarise(
+    Verified = n(),
+    Scored = sum(reason == "scored"),
+    Excluded = sum(reason != "scored"),
+    Coverage = round(100 * Scored / Verified, 2),
+    .groups = "drop"
+  )
+
+full_price_coverage <- bind_rows(
+  full_price_coverage,
+
+  full_price_coverage |>
+    summarise(
+      sport = "Total",
+      Verified = sum(Verified),
+      Scored = sum(Scored),
+      Excluded = sum(Excluded),
+      Coverage = round(100 * Scored / Verified, 2)
+    )
+)
+
+show_table(
+  full_price_coverage |>
+    mutate(sport = display_sport(sport)) |>
+    rename(
+      Sport = sport,
+      `Coverage (%)` = Coverage
+    ),
+  "Historical Prediction Coverage by Sport"
+)
+```
+
+I was able to score `r format(nrow(full_scored), big.mark = ",")` events. Of the `r format(sum(full_price_audit$reason != "scored"), big.mark = ",")` verified events I left out because of price availability, `r sum(full_price_audit$sport == "Tennis" & full_price_audit$reason != "scored")` were tennis matches.
+
+### 3.6 Data Quality and Validation
+
+The table counts each exclusion once, starting after the initial date and settlement checks.
+
+```{r}
+#| label: exclusions
+#| code-summary: "Show Code — Summarize excluded events by sport and stage"
+
+exclusions <- bind_rows(
+
+  full_event_frame |>
+    filter(!Eligible) |>
+    transmute(
+      Stage = "Eligibility",
+      sport,
+      reason = "Not a complete binary contract pair"
+    ),
+
+  full_joined |>
+    filter(reason != "ready for price") |>
+    transmute(
+      Stage = "Matching and Verification",
+      sport,
+      reason
+    ),
+
+  full_price_audit |>
+    filter(reason != "scored") |>
+    transmute(
+      Stage = "Price Selection",
+      sport,
+      reason
+    )
+) |>
+  count(Stage, sport, reason, name = "Events")
+
+exclusion_summary <- exclusions |>
+  group_by(sport) |>
+  summarise(
+    Eligibility = sum(
+      Events[Stage == "Eligibility"]
+    ),
+
+    `Matching and Verification` = sum(
+      Events[Stage == "Matching and Verification"]
+    ),
+
+    `Price Selection` = sum(
+      Events[Stage == "Price Selection"]
+    ),
+
+    .groups = "drop"
+  )
+
+exclusion_summary <- full_event_frame |>
+  distinct(sport) |>
+  left_join(exclusion_summary, by = "sport") |>
+  mutate(
+    across(-sport, ~ coalesce(.x, 0L)),
+
+    `Total Excluded` = Eligibility +
+      `Matching and Verification` +
+      `Price Selection`
+  ) |>
+  mutate(sport = display_sport(sport)) |>
+  rename(Sport = sport)
+
+exclusion_summary <- bind_rows(
+  exclusion_summary,
+
+  exclusion_summary |>
+    summarise(
+      Sport = "Total",
+      across(where(is.numeric), sum)
+    )
+)
+
+show_table(
+  exclusion_summary,
+  "Excluded Events by Sport and Stage"
+)
+```
+
+I checked for duplicate events and recalculated each prediction error from the saved price and outcome. I also compared the two timestamps to confirm that every price fell within the required window.
+
+```{r}
+#| label: timing
+#| code-summary: "Show Code — Examine prediction timing"
+
+timing <- full_scored |>
+  group_by(sport) |>
+  summarise(
+    Events = n(),
+
+    `Exact 60 min (%)` = 100 *
+      mean(minutes_before == 60),
+
+    `Median lead` = median(minutes_before),
+
+    `Maximum lead` = max(minutes_before),
+
+    .groups = "drop"
+  )
+
+show_table(
+  timing |>
+    mutate(
+      sport = display_sport(sport),
+      `Exact 60 min (%)` = round(`Exact 60 min (%)`, 2)
+    ) |>
+    rename(
+      Sport = sport,
+      `Median Lead (min)` = `Median lead`,
+      `Maximum Lead (min)` = `Maximum lead`
+    ),
+  "Forecast Timing by Sport"
+)
+```
+
+I found a price exactly one hour before the start for `r sprintf("%.2f", timing[["Exact 60 min (%)"]][timing$sport == "NFL"])`% of football games and `r sprintf("%.2f", timing[["Exact 60 min (%)"]][timing$sport == "Tennis"])`% of tennis matches.
+
+I also compared the median times because a price from 61 minutes before the start counts as a miss by this measure. The median price was recorded `r timing[["Median lead"]][timing$sport == "NFL"]` minutes before a football game and `r timing[["Median lead"]][timing$sport == "Tennis"]` minutes before a tennis match. In other words, missing the one-hour mark didn’t always mean going much further back for a price.
+
+### 3.7 Forecast Confidence Across Sports
+
+A 30% prediction for one player implies a 70% chance for the other. To compare how heavily the market favored one side, I used the larger of the two probabilities. I grouped the results into ranges of 10 percentage points, starting at 50%.
+
+```{r}
+#| label: forecast-confidence
+#| code-summary: "Show Code — Explore the distribution of forecast confidence"
+#| fig-width: 10
+#| fig-height: 5.5
+#| out-width: "100%"
+
+forecast_data <- full_scored |>
+  mutate(
+    Event_Date = as.Date(event_day),
+    Confidence = pmax(probability, 1 - probability),
+    Band = cut(Confidence, breaks = c(.5, .6, .7, .8, .9, 1),
+               labels = c("50–<60%", "60–<70%", "70–<80%", "80–<90%", "90–100%"),
+               right = FALSE, include.lowest = TRUE)
+  )
+stopifnot(!anyNA(forecast_data[c("Event_Date", "Confidence", "Band")]))
+
+confidence_summary <- forecast_data |>
+  group_by(sport) |>
+  summarise(Events = n(), Mean_Confidence = mean(Confidence) * 100,
+            Strong_Favorite = 100 * mean(Confidence >= .70), .groups = "drop")
+
+confidence_plot <- forecast_data |>
+  mutate(Sport = display_sport(sport)) |>
+  count(Sport, Band, .drop = FALSE, name = "Events") |>
+  group_by(Sport) |>
+  mutate(Share = Events / sum(Events)) |>
+  ungroup()
+
+ggplot(confidence_plot, aes(Band, Share)) +
+  geom_col(fill = pine, width = .73) +
+  facet_wrap(~Sport, ncol = 2) +
+  scale_y_continuous(labels = scales::label_percent()) +
+  labs(title = "How Often Do Markets Predict a Clear Favorite?",
+       x = "Probability of the more likely side", y = "Share of scored events") +
+  chart_theme +
+  theme(axis.text.x = element_text(angle = 25, hjust = 1),
+        panel.grid.major.x = element_blank())
+
+show_table(confidence_summary |>
+  transmute(Sport = display_sport(sport), Events,
+            `Average Confidence (%)` = round(Mean_Confidence, 1),
+            `70% or Higher (%)` = round(Strong_Favorite, 1)),
+  "Forecast confidence by sport")
+```
+
+The highest average forecast confidence was `r sprintf("%.1f%%", max(confidence_summary$Mean_Confidence))` for `r unname(c(NBA = "basketball", NFL = "football", Tennis = "tennis", UFC = "MMA")[confidence_summary$sport[which.max(confidence_summary$Mean_Confidence)]])`. I wanted to see whether the sport with the strongest favorites also had the most accurate predictions.
+
+:::
+
+## Task 4 — Statistical Methodology
+
+::: {.callout-note collapse="true" appearance="simple"}
+## Task 4: Statistical Methodology
+
+### 4.1 Measuring Prediction Accuracy
+
+I used the Brier score to measure how far each prediction was from the actual outcome. A lower score means less error. A score of 0 is perfect, while 1 is the largest possible error.
+
+$$
+\text{Brier Score} =
+\text{Average of }(\text{Prediction}-\text{Outcome})^2
+$$
+
+I recorded a win as 1 and a loss as 0. For example, if a player had a 70% chance of winning and won, the squared error was 0.09. If that same player lost, the error was 0.49. I averaged these errors separately for each sport.
+
+```{r}
+#| label: brier-method
+#| code-summary: "Show Code — Calculate average Brier scores"
+
+full_scored <- full_scored |>
+  mutate(
+    brier = (probability - outcome)^2
+  )
+
+full_brier_summary <- full_scored |>
+  group_by(sport) |>
+  summarise(
+    Events = n(),
+    Mean_Brier = mean(brier),
+    .groups = "drop"
+  )
+```
+
+### 4.2 Benchmark Comparison
+
+I used a 50/50 prediction as the baseline because it gives both sides an equal chance of winning. Whether the selected side wins or loses, the squared error is 0.25. I then calculated how much each sport’s average Brier score (BS) improved over that baseline.
+
+$$
+\text{Improvement (\%)} = \frac{0.25-BS}{0.25}\times100
+$$
+
+A 20% improvement means the average squared error was 20% lower than the baseline. It doesn’t mean the market picked 20% more winners.
+
+```{r}
+#| label: benchmark-comparison
+#| code-summary: "Show Code — Calculate improvement over the 50/50 benchmark"
+
+brier_benchmark <- 0.25
+
+full_brier_summary <- full_brier_summary |>
+  mutate(
+    Benchmark = brier_benchmark,
+
+    Improvement = 100 * (
+      1 - Mean_Brier / Benchmark
+    )
+  ) |>
+  arrange(Mean_Brier) |>
+  mutate(
+    Rank = row_number()
+  )
+
+stopifnot(
+  sum(full_brier_summary$Events) == nrow(full_scored),
+  nrow(full_brier_summary) == 4,
+  all(is.finite(full_brier_summary$Mean_Brier))
+)
+```
+
+
+### 4.3 Confidence Intervals
+
+Since I had far more tennis matches than football games, I wanted to know how much the scores might change with a different sample. I used a method called bootstrapping to estimate that uncertainty using the events I already had.
+
+For basketball and football, I randomly selected games. For tennis and MMA, I selected entire tournaments and fight cards because matches or fights within the same event may share similar conditions. Each sample had the original number of games or groups. Some could appear more than once, while others might not appear at all.
+
+```{r}
+#| label: bootstrap-setup
+#| code-summary: "Show Code — Define bootstrap clusters"
+
+bootstrap_reps <- 10000L
+
+bootstrap_data <- full_scored |>
+  mutate(
+    Cluster = case_when(
+      sport %in% c("Tennis", "UFC") ~
+        paste(tour, espn_event_id, sep = "_"),
+      TRUE ~ event_ticker
+    )
+  )
+
+cluster_summary <- bootstrap_data |>
+  group_by(sport, Cluster) |>
+  summarise(
+    Total_Error = sum(brier),
+    Events = n(),
+    .groups = "drop"
+  )
+```
+
+I repeated this process 10,000 times for each sport. Each time, I added up the squared errors and divided by the number of competitions in that sample.
+
+```{r}
+#| label: bootstrap
+#| code-summary: "Show Code — Generate 10,000 bootstrap samples per sport"
+
+set.seed(9750)
+
+bootstrap_draws <- cluster_summary |>
+  group_by(sport) |>
+  group_modify(~ {
+
+    data <- .x
+
+    cluster_count <- nrow(data)
+
+    bootstrap_means <- replicate(
+      bootstrap_reps,
+      {
+        selected <- sample.int(
+          cluster_count,
+          size = cluster_count,
+          replace = TRUE
+        )
+
+        sum(data$Total_Error[selected]) /
+          sum(data$Events[selected])
+      }
+    )
+
+    tibble(
+      Repetition = seq_len(bootstrap_reps),
+      Mean_Brier = bootstrap_means
+    )
+  }) |>
+  ungroup()
+```
+
+I used the middle 95% of the resulting scores to estimate the confidence interval for each sport.
+
+```{r}
+#| label: bootstrap-intervals
+#| code-summary: "Show Code — Calculate 95% confidence intervals"
+
+full_brier_ci <- bootstrap_draws |>
+  group_by(sport) |>
+  summarise(
+    CI_Lower = unname(
+      quantile(Mean_Brier, 0.025)
+    ),
+
+    CI_Upper = unname(
+      quantile(Mean_Brier, 0.975)
+    ),
+
+    .groups = "drop"
+  ) |>
+  left_join(
+    cluster_summary |>
+      count(sport, name = "Clusters"),
+    by = "sport"
+  )
+
+full_brier_results <- full_brier_summary |>
+  left_join(
+    full_brier_ci,
+    by = "sport"
+  ) |>
+  mutate(
+    Improvement_Lower = 100 * (
+      1 - CI_Upper / Benchmark
+    ),
+
+    Improvement_Upper = 100 * (
+      1 - CI_Lower / Benchmark
+    )
+  )
+```
+
+```{r}
+#| label: bootstrap-distribution
+#| code-summary: "Show Code — Visualize bootstrap distributions"
+#| fig-width: 11
+#| fig-height: 7
+#| fig-align: center
+#| out-width: "100%"
+
+bootstrap_plot_data <- bootstrap_draws |>
+  mutate(
+    Sport = display_sport(sport)
+  )
+
+bootstrap_limits <- full_brier_results |>
+  mutate(
+    Sport = display_sport(sport)
+  )
+
+ggplot(
+  bootstrap_plot_data,
+  aes(x = Mean_Brier)
+) +
+
+  geom_histogram(
+    binwidth = 0.001,
+    boundary = 0,
+    fill = pine,
+    color = "white",
+    linewidth = 0.2
+  ) +
+
+  geom_vline(
+    data = bootstrap_limits,
+    aes(xintercept = CI_Lower),
+    color = "#D97732",
+    linetype = "dashed",
+    linewidth = 0.8
+  ) +
+
+  geom_vline(
+    data = bootstrap_limits,
+    aes(xintercept = CI_Upper),
+    color = "#D97732",
+    linetype = "dashed",
+    linewidth = 0.8
+  ) +
+
+  geom_vline(
+    data = bootstrap_limits,
+    aes(xintercept = Mean_Brier),
+    color = mint,
+    linewidth = 1
+  ) +
+
+  facet_wrap(
+    ~Sport,
+    ncol = 2
+  ) +
+
+  scale_y_continuous(
+    labels = scales::label_comma()
+  ) +
+
+  labs(
+    title = "Bootstrap Distribution of Brier Scores",
+    subtitle = "10,000 repetitions per sport",
+    x = "Average Brier Score",
+    y = "Number of Bootstrap Samples",
+    caption = paste(
+      "Green line: original Brier score",
+      "Dashed orange lines: 95% confidence interval",
+      sep = " | "
+    )
+  ) +
+
+  chart_theme +
+
+  theme(
+    strip.text = element_text(
+      color = pine,
+      face = "bold",
+      size = 12
+    ),
+
+    panel.grid.major.x = element_blank(),
+
+    panel.spacing = grid::unit(
+      1.5,
+      "lines"
+    ),
+
+    plot.caption = element_text(
+      color = "gray40",
+      hjust = 0
+    )
+  )
+```
+
+The green line shows the original Brier score. The dashed orange lines mark the ends of the confidence interval. A narrower interval means we have a more precise estimate. It doesn’t necessarily mean the predictions were more accurate.
+
+
+:::
+
+## Task 5 — Results and Findings
+
+::: {.callout-note collapse="false" appearance="simple"}
+## Task 5: Results and Findings
+
+### 5.1 Prediction Accuracy Across Sports
+
+```{r}
+#| label: results
+#| code-summary: "Show Code — Present Brier scores and confidence intervals"
+
+ranked_results <- full_brier_results |>
+  arrange(Mean_Brier) |>
+  mutate(
+    Sport_Name = recode(
+      sport,
+      "Tennis" = "tennis",
+      "NBA" = "basketball",
+      "UFC" = "MMA",
+      "NFL" = "football"
+    ),
+
+    Brier_Text = sprintf("%.4f", Mean_Brier),
+
+    Improvement_Text = sprintf("%.2f%%", Improvement),
+
+    CI_Width = CI_Upper - CI_Lower
+  )
+
+better_count <- sum(
+  ranked_results$Improvement > 0
+)
+
+ci_below_count <- sum(
+  ranked_results$CI_Upper < ranked_results$Benchmark
+)
+
+baseline_sentence <- if (better_count == nrow(ranked_results)) {
+
+  "Our analysis found that all four sports performed better than the 50/50 baseline."
+
+} else {
+
+  paste0(
+    "Our analysis found that ",
+    better_count,
+    " of the four sports performed better than the 50/50 baseline."
+  )
+}
+
+ci_sentence <- if (ci_below_count == nrow(ranked_results)) {
+
+  "The confidence intervals for all four sports fall below the 0.25 baseline."
+
+} else {
+
+  paste0(
+    "The confidence intervals for ",
+    ci_below_count,
+    " of the four sports fall entirely below the 0.25 baseline."
+  )
+}
+
+show_table(
+  ranked_results |>
+    transmute(
+      Sport = display_sport(sport),
+      Events,
+      Clusters,
+      Brier = Mean_Brier,
+      `95% CI Lower` = CI_Lower,
+      `95% CI Upper` = CI_Upper,
+      `Improvement (%)` = round(Improvement, 2)
+    ),
+  "Prediction Accuracy by Sport"
+)
+```
+
+`r baseline_sentence` The two lowest Brier scores were for `r ranked_results$Sport_Name[1]` and `r ranked_results$Sport_Name[2]`, at `r ranked_results$Brier_Text[1]` and `r ranked_results$Brier_Text[2]`, respectively. The difference between them was only `r sprintf('%.4f', diff(ranked_results$Mean_Brier[1:2]))`. I wanted to see whether a gap that small was enough to say one sport was more predictable than the other.
+
+### 5.2 Comparing Accuracy Against the Benchmark
+
+```{r}
+#| label: accuracy-chart
+#| code-summary: "Show Code — Compare accuracy with the benchmark"
+#| fig-width: 12
+#| fig-height: 7
+#| out-width: "100%"
+#| fig-align: center
+
+# Use the original visual when the positive bars have room for their labels.
+if (all(full_brier_results$Improvement >= 5)) {
+
+  full_plot_data <- full_brier_results |>
+    arrange(Improvement) |>
+    mutate(
+      Sport = factor(sport, levels = sport),
+      Sport_Label = toupper(sport),
+      Improvement_Label = sprintf("%.2f%%", Improvement),
+      Brier_Label = sprintf("%.4f", Mean_Brier)
+    )
+
+  chart_background <- "#FFFBF6"
+  chart_navy <- "#183653"
+  chart_orange <- "#D97732"
+
+  chart_max <- max(full_plot_data$Improvement)
+
+  full_accuracy_chart <- ggplot(
+    full_plot_data,
+    aes(x = Improvement, y = Sport)
+  ) +
+
+    geom_col(
+      fill = chart_navy,
+      width = 0.65
+    ) +
+
+    geom_text(
+      aes(
+        x = Improvement / 2,
+        label = Sport_Label
+      ),
+      color = "white",
+      fontface = "bold",
+      size = 6
+    ) +
+
+    geom_text(
+      aes(
+        x = Improvement + 0.5,
+        label = Improvement_Label
+      ),
+      hjust = 0,
+      nudge_y = 0.13,
+      fontface = "bold",
+      color = "#17212B",
+      size = 6
+    ) +
+
+    geom_text(
+      aes(
+        x = Improvement + 0.5,
+        label = Brier_Label
+      ),
+      hjust = 0,
+      nudge_y = -0.15,
+      fontface = "bold",
+      color = chart_orange,
+      size = 5
+    ) +
+
+    labs(
+      title = "How Does Prediction Accuracy Vary Across Sports?",
+
+      subtitle = "Percentage improvement over the 0.25 Brier score benchmark",
+
+      caption = paste0(
+        format(sum(full_plot_data$Events), big.mark = ","),
+        " events | Kalshi historical prices and ESPN verified outcomes"
+      )
+    ) +
+
+    scale_x_continuous(
+      limits = c(0, chart_max * 1.30),
+      expand = expansion(mult = c(0, 0))
+    ) +
+
+    coord_cartesian(clip = "off") +
+
+    theme_void() +
+
+    theme(
+      plot.background = element_rect(
+        fill = chart_background,
+        color = NA
+      ),
+
+      panel.background = element_rect(
+        fill = chart_background,
+        color = NA
+      ),
+
+      plot.title.position = "plot",
+
+      plot.caption.position = "plot",
+
+      plot.title = element_text(
+        size = 22,
+        face = "bold",
+        color = chart_navy,
+        hjust = 0.5,
+        margin = margin(b = 6)
+      ),
+
+      plot.subtitle = element_text(
+        size = 13,
+        color = chart_navy,
+        hjust = 0.5,
+        margin = margin(b = 25)
+      ),
+
+      plot.caption = element_text(
+        size = 10,
+        color = "#64748B",
+        hjust = 0.5,
+        margin = margin(t = 20)
+      ),
+
+      plot.margin = margin(
+        t = 25,
+        r = 35,
+        b = 25,
+        l = 35
+      )
+    )
+} else {
+  full_plot_data <- full_brier_results |>
+    arrange(Improvement) |>
+    mutate(
+      Sport = factor(display_sport(sport), levels = display_sport(sport)),
+      Label = sprintf("%.2f%%  |  Brier %.4f", Improvement, Mean_Brier),
+      Label_X = Improvement + ifelse(Improvement >= 0, 0.5, -0.5),
+      Label_Just = ifelse(Improvement >= 0, 0, 1),
+      Direction = ifelse(Improvement >= 0, "Better", "Worse")
+    )
+
+  full_accuracy_chart <- ggplot(full_plot_data, aes(Improvement, Sport)) +
+    geom_vline(xintercept = 0, colour = "#64748B") +
+    geom_col(aes(fill = Direction), width = .65, show.legend = FALSE) +
+    geom_text(aes(x = Label_X, label = Label, hjust = Label_Just),
+              size = 4, fontface = "bold", colour = "#183653") +
+    scale_fill_manual(values = c(Better = "#183653", Worse = "#D97732")) +
+    scale_x_continuous(labels = scales::label_number(suffix = "%"),
+                       expand = expansion(mult = c(.20, .45))) +
+    coord_cartesian(clip = "off") +
+    labs(title = "How Does Prediction Accuracy Vary Across Sports?",
+         subtitle = "Percentage improvement over the 0.25 Brier score benchmark",
+         x = "Improvement over 0.25", y = NULL,
+         caption = paste(format(sum(full_plot_data$Events), big.mark = ","),
+                         "events | Kalshi and ESPN")) +
+    theme_minimal(base_size = 14) +
+    theme(plot.background = element_rect(fill = "#FFFBF6", colour = NA),
+          panel.grid.major.y = element_blank(), panel.grid.minor = element_blank(),
+          plot.title = element_text(face = "bold", colour = "#183653"),
+          plot.title.position = "plot", axis.text.y = element_text(face = "bold"),
+          plot.margin = margin(18, 30, 18, 18))
+}
+
+full_accuracy_chart
+```
+
+The improvement over a 50/50 prediction ranged from `r ranked_results$Improvement_Text[4]` for `r ranked_results$Sport_Name[4]` to `r ranked_results$Improvement_Text[1]` for `r ranked_results$Sport_Name[1]`. That’s a difference of `r sprintf("%.2f", diff(range(ranked_results$Improvement)))` percentage points.
+
+One thing that stood out to me was the difference between confidence and accuracy. `r if (confidence_summary$sport[which.max(confidence_summary$Mean_Confidence)] == ranked_results$sport[1]) "The sport with the highest average forecast confidence also had the lowest Brier score." else "The sport with the highest average forecast confidence didn’t have the lowest Brier score."` Giving one side a higher chance of winning only helps if the results back up that prediction.
+
+### 5.3 Comparing Confidence Intervals
+
+```{r}
+#| label: ci-chart
+#| code-summary: "Show Code — Visualize statistical uncertainty"
+
+ggplot(
+  full_brier_results,
+  aes(Mean_Brier, reorder(display_sport(sport), -Mean_Brier))
+) +
+
+  geom_vline(
+    xintercept = 0.25,
+    linetype = 2,
+    colour = "#D97732"
+  ) +
+
+  geom_errorbar(
+    aes(
+      xmin = CI_Lower,
+      xmax = CI_Upper
+    ),
+    orientation = "y",
+    width = 0.15,
+    colour = pine
+  ) +
+
+  geom_point(
+    size = 3,
+    colour = pine
+  ) +
+
+  chart_theme +
+
+  labs(
+    x = "Brier score",
+    y = NULL,
+    title = "95% Bootstrap Confidence Intervals"
+  )
+```
+
+`r ci_sentence` The estimate for `r ranked_results$Sport_Name[which.min(ranked_results$CI_Width)]` was the most precise. These intervals show how each sport compared with the baseline, but they don’t directly tell us how the sports compared with one another.
+
+### 5.4 Are the Differences Between Sports Meaningful?
+
+I subtracted the second sport’s bootstrap score from the first for each of the six pairs. Negative values favor the first sport. I widened the intervals using a Bonferroni adjustment because making several comparisons increases the risk of finding a difference by chance.
+
+```{r}
+#| label: pairwise-bootstrap
+#| code-summary: "Show Code — Compare sports using adjusted bootstrap intervals"
+
+sport_pairs <- combn(ranked_results$sport, 2, simplify = FALSE)
+pair_alpha <- .05 / length(sport_pairs)
+
+pairwise_results <- bind_rows(lapply(sport_pairs, function(pair) {
+  a <- bootstrap_draws |> filter(sport == pair[1]) |>
+    select(Repetition, A = Mean_Brier)
+  b <- bootstrap_draws |> filter(sport == pair[2]) |>
+    select(Repetition, B = Mean_Brier)
+  draws <- inner_join(a, b, by = "Repetition")
+  stopifnot(nrow(draws) == bootstrap_reps)
+  # The independent sport samples share only the simulation index, not events.
+  limits <- quantile(draws$A - draws$B,
+                     c(pair_alpha / 2, 1 - pair_alpha / 2), names = FALSE)
+  difference <- full_brier_results$Mean_Brier[match(pair[1], full_brier_results$sport)] -
+    full_brier_results$Mean_Brier[match(pair[2], full_brier_results$sport)]
+  tibble(Comparison = paste(display_sport(pair[1]), "vs", display_sport(pair[2])),
+         Difference = difference, Lower = limits[1], Upper = limits[2],
+         Evidence = ifelse(limits[1] > 0 | limits[2] < 0, "Yes", "No"))
+}))
+
+# Use the actual adjusted intervals when writing the results.
+hits <- which(pairwise_results$Evidence == "Yes")
+sport_name <- function(x) ranked_results$Sport_Name[match(x, ranked_results$sport)]
+if (length(hits) == 1L) {
+  hit <- pairwise_results[hits, ]
+  sides <- sport_name(sport_pairs[[hits]])
+  pair_short <- sprintf("Only the difference between %s and %s was statistically significant after adjustment.",
+                        sides[1], sides[2])
+  pair_text <- paste(pair_short, sprintf(
+    "The Brier score for %s was %.4f lower than the score for %s. The adjusted interval for the difference ran from %.4f to %.4f.",
+    sides[1], abs(hit$Difference), sides[2], hit$Lower, hit$Upper))
+} else {
+  pair_short <- sprintf("After adjustment, %d of the %d comparisons showed a statistically significant difference.",
+                        length(hits), nrow(pairwise_results))
+  pair_text <- pair_short
+}
+
+show_table(pairwise_results |>
+  rename(`Brier Difference` = Difference, `Adjusted Lower` = Lower,
+         `Adjusted Upper` = Upper, `Excludes Zero?` = Evidence),
+  "Pairwise Brier differences — approximately 95% family-wise confidence")
+```
+
+`r pair_text` An interval that includes zero means I didn’t find enough evidence to say the scores differed. It doesn’t mean the two sports were equally predictable.
+
+That distinction matters when reading the rankings. Even though I can put the four scores in order, I wouldn’t use that order alone to predict how the sports would rank in another season.
+
+### 5.5 Do the Results Depend on the Sample?
+
+First, I compared the sports over the same period. Then I checked what would happen if each sport had the same mix of close matchups and heavy favorites.
+
+I required at least 20 events per sport in each confidence range to avoid relying on very small groups. Each remaining range received the same weight across sports based on its share of the combined sample.
+
+```{r}
+#| label: common-date-sensitivity
+#| code-summary: "Show Code — Compare sports over the same calendar period"
+
+date_ranges <- forecast_data |>
+  group_by(sport) |>
+  summarise(First = min(Event_Date), Last = max(Event_Date), .groups = "drop")
+
+common_start <- max(date_ranges$First)
+common_end <- min(date_ranges$Last)
+
+common_date <- forecast_data |>
+  filter(Event_Date >= common_start, Event_Date <= common_end) |>
+  group_by(sport) |>
+  summarise(Common_Events = n(),
+            Common_Brier = mean((probability - outcome)^2), .groups = "drop")
+```
+
+```{r}
+#| label: confidence-sensitivity
+#| code-summary: "Show Code — Reweight sports to a common confidence distribution"
+
+band_scores <- forecast_data |>
+  group_by(sport, Band) |>
+  summarise(Events = n(), Band_Brier = mean((probability - outcome)^2),
+            .groups = "drop")
+
+# Pooled event counts provide the same band weights for every sport.
+shared_bands <- band_scores |>
+  group_by(Band) |>
+  summarise(Sports = n_distinct(sport), Smallest = min(Events),
+            Pooled_Events = sum(Events), .groups = "drop") |>
+  filter(Sports == nrow(full_brier_results), Smallest >= 20L) |>
+  mutate(Weight = Pooled_Events / sum(Pooled_Events))
+
+balanced <- band_scores |>
+  inner_join(select(shared_bands, Band, Weight), by = "Band") |>
+  group_by(sport) |>
+  summarise(Balanced_Events = sum(Events),
+            Balanced_Brier = sum(Weight * Band_Brier), .groups = "drop")
+
+sensitivity_results <- full_brier_results |>
+  select(sport, Events, Mean_Brier) |>
+  left_join(common_date, by = "sport") |>
+  left_join(balanced, by = "sport") |>
+  mutate(across(c(Common_Events, Balanced_Events), ~ coalesce(.x, 0L)))
+
+# Compare the full ranking, not only the first-place sport.
+rank_sports <- function(x) sensitivity_results$sport[order(x)]
+original_order <- rank_sports(sensitivity_results$Mean_Brier)
+date_order <- rank_sports(sensitivity_results$Common_Brier)
+band_order <- rank_sports(sensitivity_results$Balanced_Brier)
+if (all(is.finite(c(sensitivity_results$Common_Brier, sensitivity_results$Balanced_Brier)))) {
+  check_text <- if (identical(original_order, date_order)) {
+    "Using the same date range didn’t change the order of the four sports."
+  } else {
+    paste("From lowest to highest, the scores for the common period were for",
+          paste0(paste(sport_name(date_order), collapse = ", "), "."))
+  }
+  if (identical(band_order, original_order[c(1, 3, 2, 4)])) {
+    check_text <- paste(check_text, sprintf(
+      "Once I gave each sport the same mix of confidence ranges, %s moved ahead of %s, with a Brier score of %.4f compared with %.4f.",
+      sport_name(band_order[2]), sport_name(band_order[3]),
+      sort(sensitivity_results$Balanced_Brier)[2], sort(sensitivity_results$Balanced_Brier)[3]))
+  } else {
+    check_text <- paste(check_text, "After weighting, the order from lowest to highest error was",
+                        paste0(paste(sport_name(band_order), collapse = ", "), "."))
+  }
+  check_short <- if (original_order[1] == date_order[1] && original_order[1] == band_order[1]) {
+    sprintf("In both follow-up comparisons, %s still had the lowest Brier score.", sport_name(original_order[1]))
+  } else "The sport with the lowest error changed in at least one follow-up comparison."
+  check_text <- paste(check_text, sprintf(
+    "The gap between the lowest and highest scores went from %.4f in the original results to %.4f after weighting.",
+    diff(range(sensitivity_results$Mean_Brier)), diff(range(sensitivity_results$Balanced_Brier))))
+} else {
+  check_text <- check_short <- "There were not enough shared observations to complete both checks."
+}
+common_period <- if (common_start <= common_end) {
+  paste(format(common_start, "%b %d, %Y"), "to", format(common_end, "%b %d, %Y"))
+} else "no shared calendar period"
+
+show_table(sensitivity_results |>
+  transmute(Sport = display_sport(sport), `All Events` = Events,
+            `Original Brier` = sprintf("%.4f", Mean_Brier),
+            `Common Dates N` = Common_Events,
+            `Common Dates Brier` = ifelse(is.na(Common_Brier), "—", sprintf("%.4f", Common_Brier)),
+            `Shared Bands N` = Balanced_Events,
+            `Balanced Brier` = ifelse(is.na(Balanced_Brier), "—", sprintf("%.4f", Balanced_Brier))),
+  paste("Sensitivity checks |", common_period,
+        "|", nrow(shared_bands), "shared confidence bands"))
+```
+
+`r check_text` Since this comparison changes both the events included and how much they count, I can’t say how much of the change came from weighting alone.
+
+:::
+
+## Task 6 — Interactive Analysis
+
+::: {.callout-note collapse="false" appearance="simple"}
+## Task 6: Interactive Analysis
+
+Filter by sport, organization, or date to update the scores. For example, select ATP or WTA to see how the two tennis tours compare. You can download the selected events or a summary.
+
+```{r}
+#| label: dashboard-data
+#| code-summary: "Show Code — Prepare event-level dashboard data"
+
+dashboard_data <- full_scored |>
+  transmute(
+    date = as.character(event_day),
+    sport = display_sport(sport),
+    organization = as.character(tour),
+    event_ticker = as.character(event_ticker),
+    market_ticker = as.character(ticker),
+    participant = as.character(side),
+    opponent = as.character(opponent),
+    probability = as.numeric(probability),
+    outcome = as.integer(outcome),
+    lead_minutes = as.numeric(minutes_before),
+    brier = (probability - outcome)^2,
+    reference_time_basis = as.character(time_basis),
+    start_utc = as.character(start_utc),
+    candle_utc = as.character(candle_utc),
+    espn_id = as.character(espn_id),
+    espn_event_id = as.character(espn_event_id)
+  ) |>
+  arrange(desc(date), event_ticker)
+
+stopifnot(
+  nrow(dashboard_data) > 0,
+  !anyDuplicated(dashboard_data$event_ticker),
+  !anyNA(dashboard_data[c("date", "sport", "probability",
+                         "outcome", "lead_minutes", "brier")])
+)
+
+dashboard_initial <- dashboard_data |>
+  group_by(sport) |>
+  summarise(
+    Events = n(),
+    Brier = mean(brier),
+    Improvement = 100 * (1 - Brier / 0.25),
+    .groups = "drop"
+  )
+```
+
+```{r}
+#| label: dashboard-controls
+#| code-summary: "Show Code — Define interactive filters, calculations, and downloads"
+
+dashboard_js <- r"---(
+function(el, x, data) {
+  const root = el.closest(".prediction-dashboard");
+  if (!root || root.dataset.initialized === "true") return;
+  root.dataset.initialized = "true";
+
+  const q = id => root.querySelector("#" + id);
+  const pine = "#014737", orange = "#D97732";
+  const sports = ["Basketball", "Football", "Mixed Martial Arts", "Tennis"];
+  const cols = Object.keys(data);
+  const original = Array.from({length: data.date.length}, (_, i) =>
+    Object.fromEntries(cols.map(k => [k, data[k][i]]))
+  );
+  const dates = original.map(r => r.date).sort();
+  const firstDate = dates[0], lastDate = dates[dates.length - 1];
+  const pageSize = 12;
+  let selected = original.slice(), stats = [], page = 0;
+
+  q("dash-controls").innerHTML = [
+    '<div class="dash-filter-grid">',
+    '<label>Sport<select id="dash-sport"></select></label>',
+    '<label>Organization<select id="dash-org"></select></label>',
+    '<label>From date<input id="dash-from" type="date"></label>',
+    '<label>Through date<input id="dash-to" type="date"></label>',
+    '</div>',
+    '<div class="dash-actions"><button type="button" id="dash-reset">Reset all filters</button></div>',
+    '<p class="dash-note">UFC lead times are measured from the fight card start.</p>'
+  ].join("");
+
+  q("dash-metrics").innerHTML = [
+    '<div><span>Selected events</span><strong id="dash-n"></strong></div>',
+    '<div><span>Average Brier score</span><strong id="dash-brier"></strong></div>',
+    '<div><span>Improvement vs. 0.25</span><strong id="dash-improve"></strong></div>',
+    '<div><span>Average lead</span><strong id="dash-lead"></strong></div>'
+  ].join("");
+
+  q("dash-table-area").innerHTML = [
+    '<div class="dash-actions">',
+    '<button type="button" id="dash-csv">Download filtered events (CSV)</button>',
+    '<button type="button" id="dash-summary">Download summary (CSV)</button>',
+    '</div>',
+    '<p id="dash-status" aria-live="polite"></p>',
+    '<div class="dash-scroll"><table class="dash-table"><thead><tr>',
+    '<th>Date</th><th>Organization</th><th>Selected side</th><th>Opponent</th>',
+    '<th>Probability</th><th>Outcome</th><th>Lead (min)</th><th>Brier error</th>',
+    '</tr></thead><tbody id="dash-rows"></tbody></table></div>',
+    '<div class="dash-actions"><button type="button" id="dash-prev">Previous</button>',
+    '<span id="dash-page"></span><button type="button" id="dash-next">Next</button></div>'
+  ].join("");
+
+  // Populate filters using the available events.
+  function setOptions(control, values, allLabel, preserve = "") {
+    control.replaceChildren(new Option(allLabel, ""));
+    values.forEach(v => control.add(new Option(v, v)));
+    if (values.includes(preserve)) control.value = preserve;
+  }
+
+  setOptions(q("dash-sport"),
+    sports.filter(s => original.some(r => r.sport === s)), "All sports");
+
+  function updateOrganizations() {
+    const sport = q("dash-sport").value;
+    const prior = q("dash-org").value;
+    const orgs = [...new Set(original.filter(r => !sport || r.sport === sport)
+      .map(r => r.organization))].sort();
+    setOptions(q("dash-org"), orgs, "All organizations", prior);
+  }
+
+  updateOrganizations();
+  ["dash-from", "dash-to"].forEach(id => {
+    q(id).min = firstDate;
+    q(id).max = lastDate;
+  });
+  q("dash-from").value = firstDate;
+  q("dash-to").value = lastDate;
+
+  const mean = (rows, key) => rows.length ?
+    rows.reduce((total, row) => total + row[key], 0) / rows.length : null;
+  const pct = n => n == null ? "—" : n.toFixed(2) + "%";
+  const fmt = (n, digits = 4) => n == null ? "—" : n.toFixed(digits);
+  const count = n => n.toLocaleString("en-US");
+
+  // Recompute event-weighted scores for the current selection.
+  function summarize(rows, sport) {
+    const brier = mean(rows, "brier");
+    return {
+      sport: sport,
+      events: rows.length,
+      mean_brier: brier,
+      benchmark: 0.25,
+      improvement_pct: brier == null ? null : 100 * (1 - brier / 0.25),
+      mean_lead_minutes: mean(rows, "lead_minutes")
+    };
+  }
+
+  function calibration(rows) {
+    const colors = {
+      "Basketball":"#014737", "Football":"#D97732",
+      "Mixed Martial Arts":"#5B6C9C", "Tennis":"#00B67A"
+    };
+    return sports.flatMap(s => {
+      const groups = Array.from({length:10}, () => []);
+      rows.filter(r => r.sport === s).forEach(r =>
+        groups[Math.min(9, Math.floor(r.probability * 10))].push(r)
+      );
+      const bins = groups.filter(b => b.length);
+      if (!bins.length) return [];
+      return [{
+        name:s, type:"scatter", mode:"lines+markers",
+        x:bins.map(b => mean(b, "probability")),
+        y:bins.map(b => mean(b, "outcome")),
+        customdata:bins.map(b => b.length),
+        line:{color:colors[s], width:2}, marker:{size:8},
+        hovertemplate:s + "<br>Average prediction: %{x:.1%}<br>Actual win rate: %{y:.1%}<br>Events: %{customdata}<extra></extra>"
+      }];
+    });
+  }
+
+  function renderPlots() {
+    const ordered = stats.slice().sort((a,b) => a.improvement_pct - b.improvement_pct);
+    const theme = {
+      paper_bgcolor:"white", plot_bgcolor:"white",
+      font:{family:"Arial, sans-serif", color:"#173B30", size:12},
+      autosize:true, showlegend:false
+    };
+    const config = {responsive:true, displaylogo:false};
+    const empty = [{text:"No events match the filters",xref:"paper",yref:"paper",x:.5,y:.5,showarrow:false}];
+
+    const bars = ordered.length ? [{
+      type:"bar", orientation:"h",
+      x:ordered.map(r => r.improvement_pct),
+      y:ordered.map(r => r.sport),
+      customdata:ordered.map(r => [r.events, r.mean_brier]),
+      marker:{color:ordered.map(r => r.improvement_pct >= 0 ? pine : orange)},
+      text:ordered.map(r => pct(r.improvement_pct)), textposition:"auto",
+      hovertemplate:"%{y}<br>Improvement: %{x:.2f}%<br>Events: %{customdata[0]}<br>Brier: %{customdata[1]:.4f}<extra></extra>"
+    }] : [];
+
+    Plotly.react(el, bars, {
+      ...theme, height:300, margin:{l:138,r:42,t:16,b:50},
+      xaxis:{title:"Improvement over 0.25 (%)", zeroline:true,
+             zerolinecolor:"#74857C", ticksuffix:"%", automargin:true},
+      yaxis:{categoryorder:"array", categoryarray:ordered.map(r => r.sport), automargin:true},
+      annotations:ordered.length ? [] : empty
+    }, config);
+
+    const traces = calibration(selected);
+    if (traces.length) traces.unshift({
+      name:"Perfect calibration", type:"scatter", mode:"lines",
+      x:[0,1], y:[0,1], line:{color:"#89988F",dash:"dash",width:1.5},
+      hoverinfo:"skip"
+    });
+
+    Plotly.react(q("dash-calibration"), traces, {
+      ...theme, height:390, showlegend:true,
+      margin:{l:62,r:22,t:14,b:80},
+      legend:{orientation:"h", x:0,y:-.25,font:{size:10}},
+      xaxis:{title:"Average predicted probability", range:[0,1], tickformat:".0%", gridcolor:"#E4ECE7"},
+      yaxis:{title:"Actual win rate", range:[0,1], tickformat:".0%", gridcolor:"#E4ECE7"},
+      annotations:traces.length ? [] : empty
+    }, config);
+  }
+
+  function renderTable() {
+    const totalPages = Math.max(1, Math.ceil(selected.length / pageSize));
+    page = Math.min(page, totalPages - 1);
+    const start = page * pageSize;
+    const tbody = q("dash-rows");
+    tbody.replaceChildren();
+    selected.slice(start, start + pageSize).forEach(r => {
+      const tr = document.createElement("tr");
+      [r.date, r.organization, r.participant, r.opponent,
+        (100 * r.probability).toFixed(1) + "%",
+        r.outcome === 1 ? "Won" : "Lost",
+        r.lead_minutes.toFixed(1), r.brier.toFixed(4)].forEach(v => {
+          const td = document.createElement("td");
+          td.textContent = v;
+          tr.appendChild(td);
+        });
+      tbody.appendChild(tr);
+    });
+    q("dash-status").textContent = selected.length ?
+      "Showing " + count(start + 1) + "–" + count(Math.min(start + pageSize, selected.length)) +
+      " of " + count(selected.length) + " selected events. Downloads include all selected rows." :
+      "No events match the selected filters.";
+    q("dash-page").textContent = "Page " + (page + 1) + " of " + totalPages;
+    q("dash-prev").disabled = page === 0;
+    q("dash-next").disabled = page >= totalPages - 1;
+    q("dash-csv").disabled = q("dash-summary").disabled = !selected.length;
+  }
+
+  function refresh() {
+    const sport = q("dash-sport").value, org = q("dash-org").value;
+    const from = q("dash-from").value || firstDate;
+    const to = q("dash-to").value || lastDate;
+
+    selected = original.filter(r =>
+      (!sport || r.sport === sport) &&
+      (!org || r.organization === org) &&
+      r.date >= from && r.date <= to
+    );
+
+    stats = sports.map(s => summarize(selected.filter(r => r.sport === s), s))
+                  .filter(r => r.events > 0);
+
+    const overall = summarize(selected, "All selected events");
+    q("dash-n").textContent = count(overall.events) + " / " + count(original.length);
+    q("dash-brier").textContent = fmt(overall.mean_brier);
+    q("dash-improve").textContent = pct(overall.improvement_pct);
+    q("dash-lead").textContent = overall.mean_lead_minutes == null ? "—" :
+      overall.mean_lead_minutes.toFixed(1) + " min";
+
+    page = 0;
+    renderPlots();
+    renderTable();
+  }
+
+  // Download only the currently filtered rows; quote text safely for CSV.
+  function csvCell(value) {
+    if (value == null) return "";
+    if (typeof value === "number") return String(value);
+    let text = String(value);
+    if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
+    return '"' + text.replace(/"/g, '""') + '"';
+  }
+
+  function downloadCsv(rows, columns, filename) {
+    if (!rows.length) return;
+    const csv = [columns.map(csvCell).join(","),
+      ...rows.map(r => columns.map(c => csvCell(r[c])).join(","))].join("\r\n");
+    const blob = new Blob(["\uFEFF",csv], {type:"text/csv;charset=utf-8;"});
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  q("dash-csv").addEventListener("click", () =>
+    downloadCsv(selected, cols, "kalshi_filtered_events.csv")
+  );
+  q("dash-summary").addEventListener("click", () =>
+    downloadCsv(
+      [summarize(selected, "All selected events"), ...stats],
+      ["sport","events","mean_brier","benchmark","improvement_pct","mean_lead_minutes"],
+      "kalshi_filtered_summary.csv"
+    )
+  );
+
+  q("dash-prev").addEventListener("click", () => {page--; renderTable();});
+  q("dash-next").addEventListener("click", () => {page++; renderTable();});
+  q("dash-sport").addEventListener("change", () => {updateOrganizations(); refresh();});
+  ["dash-org","dash-from","dash-to"]
+    .forEach(id => q(id).addEventListener("change", refresh));
+
+  q("dash-reset").addEventListener("click", () => {
+    q("dash-sport").value = "";
+    updateOrganizations();
+    q("dash-org").value = "";
+    q("dash-from").value = firstDate;
+    q("dash-to").value = lastDate;
+    refresh();
+  });
+
+  refresh();
+
+  // Fit the plots to the printable area and restore their interactive widths afterward.
+  const resizePlots = () => {
+    [el, q("dash-calibration")].forEach(plot => {
+      if (plot && plot._fullLayout && plot.parentElement.clientWidth > 0) {
+        Plotly.relayout(plot, {width: Math.max(200, plot.parentElement.clientWidth - 8)});
+      }
+    });
+  };
+  window.addEventListener("beforeprint", resizePlots);
+  window.addEventListener("afterprint", () => {
+    [el, q("dash-calibration")].forEach(plot => {
+      if (plot && plot._fullLayout) Plotly.relayout(plot, {width:null, autosize:true});
+    });
+  });
+
+  // Resize plots when a collapsed task is opened or the window changes.
+  if (typeof ResizeObserver !== "undefined") {
+    let previousWidth = 0;
+    const observer = new ResizeObserver(entries => {
+      const width = entries[0].contentRect.width;
+      if (width > 0 && Math.abs(width - previousWidth) > 2) {
+        previousWidth = width;
+        [el, q("dash-calibration")].forEach(plot => {
+          if (plot._fullLayout) Promise.resolve(Plotly.Plots.resize(plot)).catch(() => {});
+        });
+      }
+    });
+    observer.observe(root);
+  }
+}
+)---"
+```
+
+```{r}
+#| label: interactive-dashboard
+#| code-summary: "Show Code — Render the interactive dashboard and CSV downloads"
+
+dashboard_plot <- plotly::plot_ly(
+  dashboard_initial,
+  x = ~Improvement,
+  y = ~sport,
+  type = "bar",
+  orientation = "h",
+  height = 300,
+  marker = list(color = "#014737")
+) |>
+  plotly::config(displaylogo = FALSE, responsive = TRUE) |>
+  htmlwidgets::onRender(
+    dashboard_js,
+    data = as.list(dashboard_data)
+  )
+
+dashboard_css <- "
+.prediction-dashboard {
+  color:#173B30; background:#FFFFFF; border:1px solid #C7DDD2;
+  border-radius:12px; padding:18px; margin:12px 0; font-size:14px;
+}
+.prediction-dashboard h3, .prediction-dashboard h4 {
+  color:#014737; margin-top:16px;
+}
+.prediction-dashboard .dash-filter-grid {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr));
+  gap:12px; align-items:end;
+}
+.prediction-dashboard label {
+  display:block; font-weight:600; font-size:12px;
+}
+.prediction-dashboard input, .prediction-dashboard select {
+  display:block; width:100%; box-sizing:border-box;
+  border:1px solid #B5C9BD; border-radius:5px; color:#173B30;
+  background:#FFFFFF; padding:7px; min-height:36px; margin-top:4px; font-size:13px;
+}
+.prediction-dashboard button {
+  border:1px solid #014737; background:#014737; color:white;
+  padding:8px 12px; font-size:13px; border-radius:5px; cursor:pointer; min-height:36px;
+}
+.prediction-dashboard button:hover {background:#08654E;}
+.prediction-dashboard button:disabled {opacity:.45; cursor:default;}
+.prediction-dashboard .dash-note {font-size:12px; color:#52685D;}
+.prediction-dashboard .dash-metrics {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr));
+  gap:10px; margin:18px 0;
+}
+.prediction-dashboard .dash-metrics > div {
+  border:1px solid #CEE4D8; background:#F0F8F3; border-radius:7px; padding:12px;
+}
+.prediction-dashboard .dash-metrics span {display:block; font-size:12px;}
+.prediction-dashboard .dash-metrics strong {
+  color:#014737; display:block; font-size:21px; font-variant-numeric:tabular-nums;
+}
+.prediction-dashboard .dash-actions {
+  display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:12px 0;
+}
+.prediction-dashboard .dash-scroll {overflow-x:auto;}
+.prediction-dashboard .dash-table {
+  width:100%; border-collapse:collapse; font-size:12px; min-width:630px;
+}
+.prediction-dashboard .dash-table th {
+  background:#014737; color:#FFF; font-weight:600; text-align:left;
+}
+.prediction-dashboard .dash-table th, .prediction-dashboard .dash-table td {
+  padding:7px; border-bottom:1px solid #DDE8E1;
+}
+.prediction-dashboard .dash-table tr:nth-child(even) td {background:#F2F8F5;}
+.prediction-dashboard #dash-status, .prediction-dashboard #dash-page {
+  color:#52685D; font-size:12px;
+}
+"
+
+htmltools::browsable(
+  htmltools::tags$div(
+    class = "prediction-dashboard",
+    htmltools::tags$style(htmltools::HTML(dashboard_css)),
+    htmltools::tags$h3("Sports Prediction Accuracy Explorer"),
+    htmltools::tags$p(class = "dash-note",
+                     "Kalshi market predictions and ESPN verified outcomes"),
+    htmltools::tags$div(id = "dash-controls"),
+    htmltools::tags$div(id = "dash-metrics", class = "dash-metrics"),
+    htmltools::tags$p(class = "dash-note",
+                     "Summary values are event-weighted across the selected sporting events."),
+    htmltools::tags$h4("Improvement Against the 50/50 Benchmark"),
+    dashboard_plot,
+    htmltools::tags$h4("Market Calibration"),
+    htmltools::tags$div(id = "dash-calibration", style = "width:100%;height:390px;"),
+    htmltools::tags$h4("Explore and Download Historical Predictions"),
+    htmltools::tags$div(id = "dash-table-area")
+  )
+)
+```
+
+The calibration chart goes back to my first question. When the market predicts a 70% chance of winning, how often do participants win? Points above the dashed line mean they won more often than expected. Hover over a point to check the sample size. One upset can make a big difference in a small group.
+
+:::
+
+## Discussion and Limitations
+
+About `r round(100 * mean(full_scored$sport == "Tennis"))` out of every 100 events I scored were tennis matches. Tennis therefore has more influence on the overall dashboard score than any other sport.
+
+For UFC, a fight near the end of the card could start hours after the first fight. A price recorded an hour before the card started could therefore be several hours old by the time that fighter competed.
+
+One possibility to consider is that tennis draws and seeding could lead to more uneven matchups early in a tournament. 
+
+## Conclusion
+
+Across `r format(nrow(full_scored), big.mark = ",")` events, Kalshi’s predictions had the lowest average error in `r ranked_results$Sport_Name[1]` and the highest in `r ranked_results$Sport_Name[4]`. `r pair_short` `r check_short`
+
+For our group’s question, I would take both the sport and the matchup into account. A market that covers more games with clear favorites may have an easier time beating a 50/50 prediction. That’s different from saying the market does a better job of pricing every game in that sport.
+
+## References
+
+- Kalshi. [Kalshi API Documentation](https://docs.kalshi.com/).
+  Source of historical market prices, market information, and settlement results.
+
+- ESPN scoreboard endpoints: [NBA](https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard), [NFL](https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard), [ATP](https://site.api.espn.com/apis/site/v2/sports/tennis/atp/scoreboard), [WTA](https://site.api.espn.com/apis/site/v2/sports/tennis/wta/scoreboard), [UFC](https://site.api.espn.com/apis/site/v2/sports/mma/ufc/scoreboard).
