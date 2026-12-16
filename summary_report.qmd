@@ -1,0 +1,259 @@
+---
+title: "Beat the Odds"
+subtitle: "STA 9750 Final Group Summary Report"
+# author: "Add team members here"
+lang: en
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-depth: 2
+    toc-title: "In this report"
+    toc-location: right
+    embed-resources: true
+    page-layout: article
+    include-in-header:
+      text: |
+        <style>
+        :root { --bs-body-color: #172d3d; --bs-link-color: #007a55; }
+        body { font-size: 1.05rem; line-height: 1.75; }
+        #title-block-header { background: #064b39; color: #fff; padding: 2.5rem 2rem; border-radius: 12px; margin-bottom: 2rem; }
+        #title-block-header h1, #title-block-header .subtitle { color: #fff; border: 0; }
+        #title-block-header h1 { font-size: 3rem; font-weight: 750; }
+        main h1 { color: #064b39; border-bottom: 2px solid #b6d9ca; padding-bottom: .45rem; margin-top: 2.5rem; }
+        main h2 { color: #173b4d; background: #edf6f2; border-left: 5px solid #00845e; padding: .8rem 1rem; border-radius: 4px; margin-top: 2rem; }
+        main h3 { color: #007453; font-size: 1.18rem; margin-top: 1.5rem; }
+        main p { margin-bottom: 1.15rem; }
+        #key-findings + p { border-left: 4px solid #00845e; padding: .75rem 1rem; background: #edf6f2; }
+        main img { max-width: 100%; height: auto; border-radius: 6px; }
+        #TOC { font-size: .88rem; }
+        @media print { #title-block-header { print-color-adjust: exact; } main h1, main h2, main h3 { break-after: avoid; } img { break-inside: avoid; } }
+        main {font-variant-numeric:tabular-nums}
+        main a {color:#006849;text-underline-offset:3px}
+        #title-block-header {border-bottom:6px solid #00b67a}
+        main .question {color:#014737;font-weight:700}
+        #key-findings > p:not(:last-child) {border-left:3px solid #00845e;padding-left:1rem}
+        .comparison {background:#fffbf6;border:1px solid #e4e2d9;border-radius:10px;padding:clamp(.8rem,3vw,1.6rem);margin:1.6rem 0;color:#183653;break-inside:avoid}
+        .comparison figcaption {color:#183653;font-weight:750;font-size:1.12rem;text-align:left;line-height:1.35;margin:0 0 1.1rem}
+        .metric {display:grid;grid-template-columns:7rem 1fr 4rem;align-items:center;gap:.5rem;margin:.7rem 0;font-size:.95rem;line-height:1.25}
+        .metric b {text-align:right}
+        .metric i {display:block;background:#e5ebe8;border-radius:3px;overflow:hidden}
+        .metric i::before {content:"";display:block;height:1rem;width:var(--value);background:#183653}
+        .metric.actual i::before {background:#007653}
+        .comparison small {display:block;color:#475866;line-height:1.45;margin-top:1rem}
+        @media(max-width:520px){.metric {grid-template-columns:5.7rem 1fr 3.4rem;font-size:.85rem;gap:.3rem} #title-block-header h1 {font-size:2.2rem}}
+        @media print { .comparison, #title-block-header {print-color-adjust:exact;-webkit-print-color-adjust:exact} #TOC,nav,.anchorjs-link {display:none!important} main p {orphans:3;widows:3} }
+        </style>
+---
+
+<!-- Insert team member names in the YAML author field when available. -->
+<!-- Insert cover image here if desired. -->
+
+# Overarching Question
+
+Prediction markets such as Kalshi allow participants to trade contracts based on real-world events. Market prices can be interpreted as the implied probability that an event will occur, reflecting the expectations of market participants. As these markets become increasingly popular, particularly in sports, it has become important to evaluate the reliability of the predictions. Although market prices provide indications of outcome results, it is not a guaranteed and accurate forecast. Understanding sport characteristics, competition structure, and market activity can help identify the conditions that impact market movement
+
+This project investigates the overarching question: [When are sports prediction markets most reliable, and what game and market conditions explain differences in their accuracy?]{.question} The analysis focuses on four sports: Basketball (NBA), Football (NFL), Tennis (ATP and WTA), and Mixed Martial Arts (UFC). To investigate the overarching question, four specific research questions examined the two groups of factors.
+
+The first set of specific questions focuses on game characteristics:
+
+- How does prediction accuracy vary between sports?
+- Does prediction accuracy vary between team and individual sports?
+
+The second set examines market conditions:
+
+- How does timing of the prediction affect accuracy?
+- How does accuracy differ between favorites vs. underdogs?
+
+Together, these questions will provide a framework for evaluating sports prediction market reliability across different environments and conditions.
+
+# Prior Work
+
+Before conducting the analysis, three relevant studies provided a foundation for understanding the predictive performance of sports betting and prediction markets.
+
+Kain and Logan (2012) in “Are Sports Betting Markets Prediction Markets? Evidence From a New Test”, examined traditional sports betting markets for NFL and NBA. They concluded that NFL predictions were more accurate than the NBA. More recently, Cotti (2026), in “Prediction Markets vs. Sportsbooks: A Comparison of NFL Forecast Accuracy” found that Kalshi produced slightly more accurate predictions than DraftKings. A third study, “Calibration in Prediction Markets: Theory and Evidence” by Kagan and Baiocchi (2026), evaluated predictive accuracy across Kalshi's market categories using the Brier score. However, all sports were grouped into a single category, limiting the ability to identify differences across individual sports.
+
+Although these studies contribute towards understanding prediction market accuracy, they do not establish the conditions under which sports markets are most reliable. This study builds upon prior research by examining four dimensions of predictive accuracy within Kalshi: differences across sports, team versus individual competitions, effects of prediction timing, and favorites versus underdogs.
+
+# Data Sources
+
+The primary data source was the Kalshi API, which provided event information and historic market prices. Event data included details such as event tickers, market creation times, market closing times, event results, completion statuses, and market titles. These variables helped identify participating teams or players and determine event outcomes. Historical market price data provided hourly prices and trading volume. Market prices were used as the implied probability and were compared with actual outcomes across different time intervals.
+
+A limitation of the Kalshi data was the absence of actual event start times, which were necessary to identify market prices at specific cutoff times. To address this, ESPN API endpoints were used to retrieve event start times and were matched to the corresponding Kalshi records.
+
+While joining the data, some Kalshi records could not be matched to the ESPN data. Some unmatched records were a result of canceled events that contained Kalshi market prices, but no corresponding ESPN start time. Despite these limitations, all four datasets achieved match rates of at least 81.5%.
+
+An additional limitation applied to UFC events. ESPN provided the same start time for fights on the same event card. Therefore, cutoff prices were based on the overall event start time, rather than each individual fight. These limitations should be considered when interpreting the results.
+
+# Specific Questions
+
+## Specific Question 1: How Does Prediction Accuracy Vary between Sports
+
+[Individual report · Shane Jason Viola](https://shanejasonviola.github.io/STA9750-2026-FALL/individual_report.html)
+
+### Methodology
+
+To determine how predictions accuracy varies across sports, pre-event predictions from the NBA, NFL, UFC, and tennis (ATP and WTA) were evaluated using Kalshi market prices recorded an hour before each event’s start time. Prediction accuracy was measured using the Brier score, which evaluates the difference between predicted probability and actual outcome. A score of 0 indicates perfect prediction, while a score of 1 represents the worst possible prediction. A 50/50 probability forecast served as the baseline comparison, with a Brier score of 0.25. Each sport’s percentage improvement was calculated as the reduction in Brier score relative to this baseline.
+
+### Results and Interpretation
+
+The analysis found that all four sports performed better than the 50/50 baseline, but prediction accuracy varied considerably. Tennis and Basketball recorded the lowest Brier scores of 0.1993 and 0.2026, representing improvements of 20.28% and 18.98% respectively. MMA recorded a Brier score of 0.2092, representing a 16.3% improvement, while Football obtained the highest Brier score of 0.2216, with a 11.34% improvement.
+
+<!-- Optional: replace the chart below with the original image.
+![Chart for specific question 1](figures/summary/sq1.png){width="100%"}
+-->
+
+```{=html}
+<figure class="comparison">
+<figcaption>Improvement over a 50/50 forecast by sport</figcaption>
+<div class="metric"><span>Tennis</span><i aria-hidden="true" style="--value:81.12%"></i><b>20.28%</b></div>
+<div class="metric"><span>Basketball</span><i aria-hidden="true" style="--value:75.92%"></i><b>18.98%</b></div>
+<div class="metric"><span>MMA</span><i aria-hidden="true" style="--value:65.20%"></i><b>16.30%</b></div>
+<div class="metric"><span>Football</span><i aria-hidden="true" style="--value:45.36%"></i><b>11.34%</b></div>
+<small>Reduction in average Brier score relative to 0.25. Longer bars indicate greater improvement. Scale: 0–25%.</small>
+</figure>
+```
+
+These differences may reflect various factors in competitive structure and matchup predictability. UFC matchups are often designed to be more competitive, potentially increasing uncertainty. In tennis, tournament draws and seeding systems can result in highly ranked players facing lower-ranked opponents in early rounds, potentially resulting in more predictable outcomes.
+
+## Specific Question 2: Does Prediction Accuracy Vary Between Team and Individual Sports?
+
+<!-- TODO: Replace the name and URL, then remove the comment markers.
+[Individual report · Name](https://USERNAME.github.io/STA9750-2026-FALL/individual_report.html)
+-->
+
+### Methodology
+
+The NBA and NFL were classified as team sports, while tennis and UFC were grouped as individual sports. Using Kalshi prices recorded one hour before each event, the Brier score and percentage improvement over a 50/50 forecast were calculated for each group.
+
+### Results and Interpretation
+
+The two groups performed relatively similarly. Team sports recorded an average Brier score of 0.2070, representing a 17.22% improvement. Individual sports recorded an average Brier score of 0.2001, representing a 19.97% improvement. However, variation within each group was much larger.
+
+<!-- Optional: replace the chart below with the original image.
+![Chart for specific question 2](figures/summary/sq2.png){width="100%"}
+-->
+
+```{=html}
+<figure class="comparison">
+<figcaption>Improvement over a 50/50 forecast by competition type</figcaption>
+<div class="metric"><span>Individual</span><i aria-hidden="true" style="--value:79.88%"></i><b>19.97%</b></div>
+<div class="metric"><span>Team</span><i aria-hidden="true" style="--value:68.88%"></i><b>17.22%</b></div>
+<small>Each event counts equally. Individual sports: 8,072 events. Team sports: 2,352 games. Scale: 0–25%.</small>
+</figure>
+```
+
+These findings suggest that whether a sport involves teams or individual participants has little influence on prediction accuracy. Sport-specific factors, such as scoring structure, sample size, and market liquidity, may play a more important role. The distinction between team and individual sports alone is too broad and insufficient to explain differences in market reliability.
+
+## Specific Question 3: How does timing of the prediction affect accuracy?
+
+<!-- TODO: Replace the name and URL, then remove the comment markers.
+[Individual report · Name](https://USERNAME.github.io/STA9750-2026-FALL/individual_report.html)
+-->
+
+### Methodology
+
+This specific question examines whether the timing of a prediction influences its accuracy. This analysis investigates if the availability of information over time affects prediction market performance, and if prediction markets become more reliable as additional information is incorporated into market prices.
+
+Predictions were grouped into four time windows: one week (168 hours) to 72 hours before the event, 72 to 24 hours before the event, within the final 24 hours, and during live competition. Predictions with an implied probability of 50% or greater were classified as “yes”, while predictions below 50% were classified as a “no”. Accuracy was calculated as the percentage of predictions that correctly matched the outcome.
+
+### Results and Interpretation
+
+Across all four sports, prediction accuracy generally improved as events approached and more information became available. NBA accuracy increased from 58.3% to 89.6% during live competition. NFL accuracy remained relatively stable before events, but increased during games. UFC accuracy improved from 63% before the fight to 71% during live competition. Tennis began with an accuracy rate of 79.2% and eventually reached 100% during live matches. However, the tennis result should be interpreted cautiously because its smaller sample size makes its accuracy rate sensitive to individual outcomes.
+
+<!-- Optional: replace the chart below with the original image.
+![Chart for specific question 3](figures/summary/sq3.png){width="100%"}
+-->
+
+```{=html}
+<figure class="comparison">
+<figcaption>Correct predictions before and during competition</figcaption>
+<div class="metric"><span>NBA · Early</span><i aria-hidden="true" style="--value:58.3%"></i><b>58.3%</b></div>
+<div class="metric actual"><span>Live</span><i aria-hidden="true" style="--value:89.6%"></i><b>89.6%</b></div>
+<div class="metric"><span>UFC · Early</span><i aria-hidden="true" style="--value:63%"></i><b>63%</b></div>
+<div class="metric actual"><span>Live</span><i aria-hidden="true" style="--value:71%"></i><b>71%</b></div>
+<div class="metric"><span>Tennis · Early</span><i aria-hidden="true" style="--value:79.2%"></i><b>79.2%</b></div>
+<div class="metric actual"><span>Live</span><i aria-hidden="true" style="--value:100%"></i><b>100%</b></div>
+<small>Scale: 0–100%. Each pair compares the first rate reported for that sport with its live rate. The NFL summary does not give both rates. The live tennis sample was small.</small>
+</figure>
+```
+
+The analysis also found that timing had a statistically significant effect on prediction accuracy across all four sports, with p-values below 0.001.
+
+Overall, the findings establish that prediction timing has a significant influence on market reliability. Prediction markets incorporate information before sporting events begin, but the largest improvements in forecast accuracy and probability quality occur once real-time information becomes available. Live prediction markets can be more informative than pre-event markets, particularly when the event itself provides new information about the likely outcome.
+
+## Specific Question 4: How does accuracy differ between favorites vs. underdogs?
+
+<!-- TODO: Replace the name and URL, then remove the comment markers.
+[Individual report · Name](https://USERNAME.github.io/STA9750-2026-FALL/individual_report.html)
+-->
+
+### Methodology
+
+The final specific question examined whether prediction accuracy differs between favorites and underdogs. To investigate this, each team and player was classified using market prices one hour before the event. Market probabilities above 50% were classified as the favorites, while probabilities below indicated underdogs. Events with exactly 50% probabilities were excluded because a classification could not be made.
+
+The two measures used to evaluate prediction accuracy were Brier Score and calibration. Brier Score measures the difference between predicted probabilities and actual outcomes, with greater penalties for confident incorrect predictions. Calibration measures whether predicted probabilities reflect actual win frequencies. For example, events assigned a 70% probability should win approximately 70% of the time.
+
+### Results and Interpretation
+
+Favorites had a Brier Score of 0.203, with the predicted win rate higher than the actual win rate of 68%. Underdogs had a slightly better score of 0.2028, with a predicted win rate lower than the actual win rate of 32%. These results suggest similar overall accuracy when evaluating favorites and underdogs. However, markets slightly overestimated winning probabilities for favorites and underestimated underdogs.
+
+<!-- TODO: Insert the original calibration plot here by removing the comment markers after saving the PNG.
+![Calibration for favorites and underdogs against perfect calibration](figures/summary/calibration.png){width="100%"}
+-->
+
+In the visualization, the dashed line represents perfect calibration, the red line represents underdogs, and blue line represents favorites. Points closer to the dashed line indicate that predicted probabilities closely matched actual outcomes.
+
+Both the underdogs and favorites generally followed the perfect calibration line closely. However, certain probability ranges showed noticeable deviations, revealing instances where the market misjudged outcomes.
+
+To investigate further, events were divided into three confidence tiers:
+
+- **Competitive Matchups:** Favorites between 50-60% and underdogs between 40-50%.
+- **Moderate Matchups:** Contained more established favorites between 60-75% and underdogs between 25-40%
+- **Uneven Matchups:** Substantial differences, with favorites exceeding 75% and underdogs below 25%
+
+The largest calibration deviations occurred in Competitive and Moderate Matchups, where underdogs won more frequently than predicted. For example, in the Moderate Matchups, underdogs had an average predicted win probability of 25%, but actually won 35% of the time.
+
+```{=html}
+<figure class="comparison">
+<figcaption>Underdog win rate in moderate matchups</figcaption>
+<div class="metric"><span>Predicted</span><i aria-hidden="true" style="--value:25%"></i><b>25%</b></div>
+<div class="metric actual"><span>Actual</span><i aria-hidden="true" style="--value:35%"></i><b>35%</b></div>
+<small>Scale: 0–100%. Underdogs won 10 percentage points more often than predicted in this group.</small>
+</figure>
+```
+
+In comparison, the Uneven Matchup tier generally followed perfect calibration closely, with the largest observed deviations reaching approximately four percentage points. This suggests the market struggles to evaluate games more closely matched.
+
+Overall, prediction markets were similarly accurate for favorites and underdogs, but calibration varied across probability ranges.
+
+# Key Findings
+
+First, prediction accuracy differed across sports. The NBA and tennis markets achieved approximately 19-20% improvements over the 50/50 baseline, while NFL and UFC markets only improved by approximately 10%.
+
+Second, team and individual sports showed nearly identical improvements over a 50/50 forecast (18.4% versus 18.0%). However, differences between individual sports were substantially larger, suggesting that competition type alone does not drive prediction accuracy.
+
+Third, prediction timing had a statistically significant effect on forecasting accuracy across all four sports. Forecast accuracy generally improved as events approached, with the greatest improvements occurring during live competition. The improvements in the Brier-score analysis suggests that the availability of real-time information appears to play an important role in market predictions.
+
+Finally, favorites and underdogs demonstrated similar overall accuracy, but calibration varied across matchup types. Most notably, the market severely underestimated underdogs in Moderate Matchups, where the actual win rate exceeded the predicted probability by 10 percentage points.
+
+These findings suggest that sports market accuracy is influenced by both sporting characteristics and the availability of information at the time of the prediction.
+
+# Future Work
+
+There are several opportunities to expand the analysis:
+
+**Expanding the Dataset:** Incorporating additional years of historical prediction market data would increase sample sizes and help determine whether the observed patterns remain consistent over time. A larger dataset could reduce the influence of unusual sporting events or individual matchups that disproportionately affect the results.
+
+**Broadening Sports Coverage:** Including additional sports and leagues, such as soccer, baseball, hockey, and golf, would help researchers determine whether the findings generalize across different competitive structures. Expanding coverage would provide a more comprehensive understanding of how the structure and characteristics of a competition influence prediction market accuracy.
+
+**Accounting for Team and Player Strength:** Incorporating detailed measures of competitive strength can help better explain differences in predictive performance. Variables such as historical win-loss records, player statistics, and team rankings could provide additional context when evaluating market predictions.
+
+**Comparing Prediction Market Platforms:** The analysis focuses primarily on Kalshi, so it is difficult to determine whether the observed patterns are unique to this platform or reflect broader characteristics of sports forecasting markets. Comparing Kalshi with traditional sportsbooks and other prediction market platforms would provide insight into differences in pricing, liquidity, participant behavior, and information processing.
+
+Together, these research directions could provide a more comprehensive understanding of the factors influencing sports prediction markets.
+
+# Conclusion
+
+Overall, the findings demonstrate that sports prediction markets provide reliable forecasts. However the performance varies across sports and prediction timing. NBA and tennis markets were more accurate than NFL and UFC markets, while the distinction between team and individual sports had minimal impact on the market. Prediction accuracy generally improved for all four sports closer to event start times, and the market predicted favorites and underdogs with similar overall accuracy. The results highlight that sport characteristics, prediction timing, and matchup competitiveness all provide important context for understanding forecast performance.
+
