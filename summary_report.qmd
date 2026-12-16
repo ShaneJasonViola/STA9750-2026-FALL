@@ -229,15 +229,14 @@ Overall, prediction markets were similarly accurate for favorites and underdogs,
 
 # Key Findings
 
-First, prediction accuracy differed across sports. The NBA and tennis markets achieved approximately 19-20% improvements over the 50/50 baseline, while NFL and UFC markets only improved by approximately 10%.
 
-Second, team and individual sports showed nearly identical improvements over a 50/50 forecast (18.4% versus 18.0%). However, differences between individual sports were substantially larger, suggesting that competition type alone does not drive prediction accuracy.
+- **Sport:** NBA and tennis markets improved approximately 19–20% over the 50/50 baseline, compared to 11–16% for NFL and UFC markets.
 
-Third, prediction timing had a statistically significant effect on forecasting accuracy across all four sports. Forecast accuracy generally improved as events approached, with the greatest improvements occurring during live competition. The improvements in the Brier-score analysis suggests that the availability of real-time information appears to play an important role in market predictions.
+- **Competition Type:** Individual and team sports showed similar improvements (20.0% versus 17.2%). Larger differences within each group suggest that competition type alone does not drive prediction accuracy.
 
-Finally, favorites and underdogs demonstrated similar overall accuracy, but calibration varied across matchup types. Most notably, the market severely underestimated underdogs in Moderate Matchups, where the actual win rate exceeded the predicted probability by 10 percentage points.
+- **Prediction Timing:** Timing significantly affected accuracy across all four sports. Predictions generally improved as events approached, with the greatest improvements during live competition, highlighting the importance of real-time information.
 
-These findings suggest that sports market accuracy is influenced by both sporting characteristics and the availability of information at the time of the prediction.
+- **Favorites vs. Underdogs:** Both demonstrated similar overall accuracy. However, markets underestimated underdogs in moderate matchups, where actual win rates exceeded predicted probabilities by 10 percentage points.
 
 # Future Work
 
