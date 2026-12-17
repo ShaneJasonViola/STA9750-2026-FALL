@@ -53,11 +53,7 @@ execute:
 
 ## Introduction
 
-When are sports prediction markets most reliable, and what game and market conditions explain differences in their accuracy? That is our group’s question, and I started with the sport itself. If a basketball team and a tennis player are each given a 70% chance of winning, how often do they actually win? And which sport’s predictions have the lowest average error?
-
-We chose basketball (NBA), football (NFL), tennis (ATP and WTA) and mixed martial arts (UFC). My question is how much accuracy varies across them, and whether the differences are large enough to trust. The [group report](https://shanejasonviola.github.io/STA9750-2026-FALL/summary_report.html) combines my answer with my teammates’ questions.
-
-[Tasks 0 to 4 (data and methods) open when clicked. Tasks 5 and 6 (results and dashboard) are already open.]{.reading-note}
+When are sports prediction markets most reliable, and what game and market conditions explain differences in their accuracy? To help answer our group’s question, I examined how prediction accuracy varies across four sports: basketball (NBA), football (NFL), tennis (ATP and WTA), and mixed martial arts (UFC). My findings can also be found in the [group report.](https://shanejasonviola.github.io/STA9750-2026-FALL/summary_report.html) 
 
 ## Task 0 — Data Sources and Setup
 
@@ -66,11 +62,11 @@ We chose basketball (NBA), football (NFL), tennis (ATP and WTA) and mixed martia
 
 ### 0.1 Data Sources and Study Configuration
 
-Kalshi provided market prices and settlement results. ESPN provided start times and an independent record of who won.
+Kalshi provided market prices and settlement results while ESPN provided start times and a record of who won.
 
-Every matchup has two Kalshi contracts, one per side. My download keeps both sides and several price times so my teammates can study the same events. For my own question I filter it to one contract per matchup at one point in time, so no game is counted twice.
+I collected prices for both sides of each matchup at different times to support our group’s analysis. For my individual analysis, I selected one contract per event at approximately one hour before the start to avoid double-counting.
 
-Rendering reads saved files and makes no API requests. `START_HERE.R` collects the team prices, and `refresh_data` reruns my own acquisition for a newer date.
+By default, the report uses previously downloaded data. Running START_HERE.R collects the additional team data, while enabling refresh_data updates my individual analysis with more recent data.
 
 ```{r}
 #| label: setup
@@ -100,13 +96,78 @@ library(dplyr, warn.conflicts = FALSE)
 library(tibble)
 library(ggplot2)
 Sys.setenv(SQ1_OFFLINE = if (refresh_data) "0" else "1")
+# Tables use the gt package when it is installed and knitr::kable otherwise,
+# so the report still renders on a machine that does not have gt.
+if (install_missing_packages && !requireNamespace("gt", quietly = TRUE)) {
+  install.packages("gt", repos = "https://cloud.r-project.org")
+}
+use_gt <- requireNamespace("gt", quietly = TRUE)
+
+# Draw one table in the report's green style. Every column arrives as text
+# that is already formatted, so gt changes the look and never the numbers.
+# `align` has one letter per column: l (left), r (right) or c (center).
+style_table <- function(x, caption, align) {
+  sides <- c(l = "left", r = "right", c = "center")[strsplit(align, "")[[1]]]
+  sides <- rep_len(unname(sides), ncol(x))
+  tbl <- gt::gt(x) |>
+    gt::tab_header(title = caption) |>
+    gt::opt_row_striping() |>
+    gt::tab_options(
+      table.width = gt::pct(100),
+      table.font.size = gt::px(14),
+      table.border.top.color = "#014737",
+      heading.align = "left",
+      heading.title.font.size = gt::px(15),
+      heading.title.font.weight = "bold",
+      column_labels.background.color = "#014737",
+      column_labels.font.weight = "bold",
+      row.striping.background_color = "#f2f8f5",
+      data_row.padding = gt::px(6)
+    )
+  for (side in unique(sides)) {
+    tbl <- gt::cols_align(tbl, align = side,
+                          columns = dplyr::all_of(names(x)[sides == side]))
+  }
+  # Keep Quarto from restyling the table; older gt versions lack this option.
+  tryCatch(gt::tab_options(tbl, quarto.disable_processing = TRUE),
+           error = function(e) tbl)
+}
+
+# Numeric tables: round to four decimals and add thousands separators,
+# exactly as knitr::kable(digits = 4, big.mark = ",") displays them.
 show_table <- function(x, caption) {
-  knitr::kable(x, caption = caption, digits = 4,
-               row.names = FALSE, format.args = list(big.mark = ","))
+  plain <- function() {
+    knitr::kable(x, caption = caption, digits = 4,
+                 row.names = FALSE, format.args = list(big.mark = ","))
+  }
+  if (!use_gt) return(plain())
+  tryCatch({
+    shown <- as.data.frame(dplyr::ungroup(x), check.names = FALSE,
+                           stringsAsFactors = FALSE)
+    is_number <- vapply(shown, is.numeric, logical(1))
+    shown[] <- lapply(shown, function(column) {
+      if (is.numeric(column)) {
+        format(round(column, 4), big.mark = ",", trim = TRUE)
+      } else {
+        as.character(column)
+      }
+    })
+    style_table(shown, caption,
+                paste(ifelse(is_number, "r", "l"), collapse = ""))
+  }, error = function(e) plain())
 }
 # Preformatted tables (text columns) need their alignment stated.
 show_text_table <- function(x, caption, align) {
-  knitr::kable(x, caption = caption, row.names = FALSE, align = align)
+  plain <- function() {
+    knitr::kable(x, caption = caption, row.names = FALSE, align = align)
+  }
+  if (!use_gt) return(plain())
+  tryCatch({
+    shown <- as.data.frame(dplyr::ungroup(x), check.names = FALSE,
+                           stringsAsFactors = FALSE)
+    shown[] <- lapply(shown, as.character)
+    style_table(shown, caption, align)
+  }, error = function(e) plain())
 }
 # Lower-case sport names for sentences that are written from the data.
 sport_words <- c(NBA = "basketball", NFL = "football", Tennis = "tennis", UFC = "MMA")
@@ -219,7 +280,7 @@ fetch_json <- function(cfg, url, query, field, allow_404 = FALSE) {
 
 ### 0.3 Data Storage and Standardization
 
-I converted all timestamps to UTC. I wanted the price one hour before each event, but a trade didn’t always happen in that exact minute, so I accepted the latest trade between one and two hours before the start.
+I converted all timestamps to UTC to keep both data sources consistent. Since trades did not always happen exactly one hour before an event, I used the last trade between one and two hours before the start.
 
 ```{r}
 #| label: csv-writer
@@ -407,7 +468,7 @@ stopifnot(!anyDuplicated(complete_inventory$Market_Ticker))
 
 ### 1.2 ESPN Data Acquisition
 
-Kalshi may list a team by city while ESPN uses the full name, so I kept several versions of each name.
+Kalshi sometimes lists teams by city, while ESPN uses their full names, so I kept several versions of each name.
 
 ```{r}
 #| label: espn-fields
@@ -567,7 +628,7 @@ parse_board <- function(body, tour, day) {
 }
 ```
 
-I requested one ESPN scoreboard per day.
+I requested daily ESPN scoreboards for each organization based on the available Kalshi event dates. I included an additional day before and after the date range to account for potential differences in time zones.
 
 ```{r}
 #| label: espn-acquisition
@@ -663,7 +724,7 @@ full_boards <- read_saved_csv(
 
 ### 1.3 Data Acquisition Summary
 
-My one-hour forecast uses one-minute closing prices and the team’s timing analysis uses hourly ones. A blank always means no usable price, never a prediction of zero.
+I used one-minute closing prices for my analysis and hourly prices for the group’s timing analysis. Blank values indicate missing prices, not zero probabilities.
 
 ```{r}
 #| label: acquisition-summary
@@ -779,7 +840,7 @@ show_table(
 
 ### 2.2 Historical ESPN Coverage
 
-On ESPN a tennis tournament is one parent event holding dozens of matches, so I counted both.
+On ESPN, a tennis tournament is considered one parent event that can include dozens of matches, so I counted both tournaments and individual matches.
 
 ```{r}
 #| label: espn-coverage
@@ -858,8 +919,6 @@ show_table(
 Of the `r format(total_competitions, big.mark = ",")` competitions I collected from ESPN, `r completion_rate`% were marked as completed and `r invalid_start_times` had no confirmed start time.
 
 ### 2.3 Monthly Market Coverage
-
-Each matchup is counted once, on separate vertical scales.
 
 ```{r}
 #| label: monthly-coverage
@@ -940,11 +999,11 @@ ggplot(
   )
 ```
 
-A gap means I had no markets that month, whether the sport was out of season or Kalshi wasn’t listing it yet. Section 5.5 therefore repeats the comparison over a shared date range.
+A gap means Kalshi had no markets that month.
 
 ### 2.4 How often was a price available?
 
-A game can appear in both sources and still have no trade when I need one. This chart’s denominator is all verified events, including those I couldn’t score.
+Some games were found in both Kalshi and ESPN but had no price.
 
 ```{r}
 #| label: select-shared-snapshot
@@ -1212,7 +1271,7 @@ show_table(
 
 ### 3.2 Data Integration
 
-The two sources share no IDs, so I matched on the organization and both participant names, allowing a one-day difference between the ESPN date and the ticker date and ignoring accents, punctuation and capitalization. If more than one ESPN competition fit, or one fit two Kalshi events, I rejected the match instead of guessing.
+The two sources share no IDs, so I matched on the organization and both participant names, allowing a one-day difference between the ESPN date and the ticker date and ignoring accents, punctuation and capitalization. If more than one ESPN competition fit, or one fit two Kalshi events, I rejected the match.
 
 ```{r}
 #| label: participant-labels
@@ -1499,7 +1558,7 @@ stopifnot(
 
 ### 3.3 Outcome Verification
 
-A match means I found the same matchup on ESPN. A verified outcome also needs a confirmed start time, a normal finish and the same winner in both sources. Both rates use eligible Kalshi events as the denominator.
+A match means ESPN had the same matchup. To count as verified, a game also needed a confirmed start time, a normal finish, and the same winner on Kalshi and ESPN. Both percentages are out of all eligible Kalshi events.
 
 ```{r}
 #| label: full-match-summary
@@ -1581,8 +1640,7 @@ unmatched_by_sport <- full_joined |>
   arrange(desc(Unmatched))
 ```
 
-
-Unmatched events limit my sample in a non-random way. The table's Unmatched column also includes ambiguous and duplicate matches. Counting only events where no pair of ESPN names fit, `r format(unmatched_by_sport$Unmatched[1], big.mark = ",")` were `r sport_words[[unmatched_by_sport$sport[1]]]` events. Among team sports, `r sum(unmatched_team_games$Lettered)` of the `r nrow(unmatched_team_games)` such games involved a team that Kalshi labels with a city and a letter, such as “Los Angeles R”, which my name list doesn’t recognize.
+The games I couldn’t match are not random. The table’s Unmatched column also counts games that matched more than one ESPN game. Looking only at games with no ESPN name match at all, `r format(unmatched_by_sport$Unmatched[1], big.mark = ",")` were `r sport_words[[unmatched_by_sport$sport[1]]]` events. In team sports, `r sum(unmatched_team_games$Lettered)` of the `r nrow(unmatched_team_games)` unmatched games involved a team that Kalshi labels with a city and a letter, such as “Los Angeles R”, which my name list doesn’t recognize.
 
 ```{r}
 #| label: verified-acquisition
@@ -1644,9 +1702,9 @@ show_table(
 
 ### 3.4 Historical Price Selection
 
-I sorted each event’s two contracts by ticker and kept the first for SQ1, so the result couldn’t influence which side I picked. Within the window I took the last one-minute close that came from a trade. A close of 70 cents means a 70% chance for that side.
+Each game has two contracts, one per side. I sorted them by ticker and kept the first, so the result had no say in which side I used. From the window, I took the last one-minute closing price that came from a real trade. A price of 70 cents means the market gave that side a 70% chance.
 
-If that contract had no trade in the window, I dropped the event. I didn’t use a later price or one minus the other contract’s price.
+If my contract had no trade in the window, I dropped the game. I didn't substitute a later price, and I didn't calculate one from the other side's price.
 
 ```{r}
 #| label: candle-fields
@@ -2122,7 +2180,7 @@ show_table(
 )
 ```
 
-The missing prices are concentrated at the start: coverage for `r sport_words[[thin_sport]]` was `r sprintf("%.1f%%", period_cover("First two months"))` in the first two months of those markets and `r sprintf("%.1f%%", period_cover("Later months"))` afterward. Thinly traded matches are therefore under-represented, and Section 5.6 asks how much that could matter.
+Most of the missing prices come from the early months. For `r sport_words[[thin_sport]]`, `r sprintf("%.1f%%", period_cover("First two months"))` of matches had a price in the first two months of those markets, compared with `r sprintf("%.1f%%", period_cover("Later months"))` afterward. Matches with few trades are more likely to be left out, so my sample leans toward busier matches. Section 5.6 checks how much that could affect my results.
 
 ### 3.6 Data Quality and Validation
 
@@ -2282,7 +2340,7 @@ This table’s denominator is scored events, not verified events. `r sprintf("%.
 
 ### 3.7 Forecast Confidence Across Sports
 
-Confidence is the probability of whichever side the market favored, so a 30% forecast for my selected contract counts as 70% confidence in its opponent. It is the market’s own forecast, not an independent measure of how lopsided the matchup was.
+Confidence is the market's probability for its favorite, so a 30% price on my contract counts as 70% confidence. It reflects the market's price, not how uneven the matchup really was.
 
 ```{r}
 #| label: forecast-confidence
@@ -2917,7 +2975,7 @@ ggplot(
 
 ### 5.4 Are the Differences Between Sports Meaningful?
 
-To compare sports directly, I subtracted one sport’s bootstrap scores from another’s for all six pairs. Negative values favor the first sport. Six comparisons give six chances of a false alarm, so I widened the intervals with a Bonferroni adjustment.
+Because I compared six different pairs of sports, I used a Bonferroni adjustment to reduce the risk of identifying a statistically significant difference by chance. This lowered the significance level for each comparison from 5% to 0.83%.
 
 ```{r}
 #| label: pairwise-bootstrap
@@ -3761,8 +3819,7 @@ For our group’s question, the sport matters, but less than the raw ranking sug
 
 ## References
 
-- Brier, G. W. (1950). Verification of forecasts expressed in terms of probability. *Monthly Weather Review*, 78(1), 1–3.
-- Efron, B. (1979). Bootstrap methods: Another look at the jackknife. *The Annals of Statistics*, 7(1), 1–26.
+
 - Kalshi. [Kalshi API Documentation](https://docs.kalshi.com/): market listings, prices and settlements.
 - ESPN. Scoreboard endpoints at `site.api.espn.com/apis/site/v2/sports`: start times and results.
 - Group 5, Beat the Odds. [Summary report](https://shanejasonviola.github.io/STA9750-2026-FALL/summary_report.html).
