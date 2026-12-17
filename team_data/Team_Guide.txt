@@ -1,0 +1,80 @@
+STA 9750 | Group 5 | One download, three analyses (SQ1, SQ3, SQ4)
+=================================================================
+Source: Kalshi API (prices, settlements) and ESPN scoreboards (start times, winners).
+Events: the 11,235 verified events in Shane's 2026-12-10 snapshot (NBA 1,811;
+NFL 541; tennis 8,250; UFC 633). Every event has two contracts, so most files
+have two rows per event. Never count the two rows as two games.
+Missing values are blank. In base R use na.strings = c("", "NA"). Blank is not zero.
+
+WHICH FILE DO I NEED?
+---------------------
+1. You already have code that reads nba_combined.csv, nfl_combined.csv,
+   tennis_combined.csv or ufc_combined.csv:
+   use the files with the same names in this folder. They have the same columns
+   in the same order as before, one row per hourly candle, but cover more
+   events. price_close is NA for an hour without a trade.
+2. You want one table that already has a price for each window:
+   use team_analysis.csv (one row per contract). Read_Team_Data.R shows how.
+
+SQ1 and SQ2 (one forecast per event)
+------------------------------------
+Filter team_analysis.csv to sq1_included == TRUE: 10,424 rows, one per event.
+probability, outcome, brier, minutes_before and candle_utc are the original
+values. The price is the last one-minute trade close from 120 to 60 minutes
+before the ESPN reference start, both ends included. price_1h is the same
+number. exact_60 marks a price at exactly 60 minutes.
+
+SQ3 (timing)
+------------
+Do NOT filter to sq1_included. Columns price_168_72h, price_72_24h,
+price_final_24h and price_during_proxy hold the last traded hourly close in
+each window. correct_*, brier_* and candle_utc_* go with them (correct = 1 when
+a price of 0.50 or more matched the result).
+Windows, measured from the END of each hourly candle to the reference start:
+   168-72h    more than 72 and up to 168 hours before
+   72-24h     more than 24 and up to 72 hours before
+   Final 24h  more than 0 and up to 24 hours before
+   During     from the start through +4h NBA, +5h NFL, +1h UFC, +6h tennis
+Three things to keep in mind:
+- A candle that ends exactly at the start time is in "During", although its
+  trades happened in the hour before. For a game that starts on the hour, the
+  "Final 24h" price is therefore at least one hour old. If you want that candle
+  in "Final 24h", recompute the windows from the long files.
+- "During" is a proxy based on the scheduled start, not confirmed live play.
+  A late price can reflect a result that is already known. UFC uses the card
+  start, not the start of each fight.
+- Window counts differ. Most tennis and NBA markets open less than 72 hours
+  before the start, so the early windows are small for those sports. Use
+  all_four_sq3 == TRUE for the same contracts in every window, and report the
+  count you actually used.
+
+SQ4 (favorites and underdogs)
+-----------------------------
+Both sides have their own observed one-minute price under the same 60-120
+minute rule. The two prices can come from different minutes and need not add to
+one. No price is ever filled in as 1 minus the other side.
+   sq4_role          Favorite above .50, Underdog below .50, blank at exactly .50
+   sq4_tier          Competitive (.40,.60) except .50; Moderate [.25,.40] or
+                     [.60,.75]; Uneven below .25 or above .75
+   sq4_classifiable  this side has a price other than .50
+   sq4_paired        both sides have a price, one above and one below .50
+   sq4_pair_status   why an event is not paired
+   opponent_price_1h, opponent_minutes_before   the other side's price and timing
+SQ4_paired.csv holds the paired rows. SQ4_summary.csv gives mean price, win
+rate, Brier score and gap_pp = 100 x (win rate - mean price) for both samples.
+Do not expect the larger sample to reproduce earlier percentages.
+
+OTHER FILES
+-----------
+coverage.csv            events and contracts per sport, and how many are usable
+                        for each question
+SQ3_summary.csv         accuracy by sport and window as computed by the download
+SQ4_coverage.csv        paired, missing price, 50/50 price, same side of 50%
+
+KNOWN LIMITS OF THE SAMPLE
+--------------------------
+- 1,861 eligible Kalshi events could not be matched to ESPN (1,670 tennis).
+  Among team sports, 23 Rams games ("Los Angeles R") and 20 Knicks games
+  ("New York K") are missing because of how Kalshi labels those teams.
+- 811 verified events have no SQ1 price in the 60-120 minute window (805 tennis).
+- Tennis is about 73% of all verified events. Report results by sport.
