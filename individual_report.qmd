@@ -53,7 +53,7 @@ execute:
 
 ## Introduction
 
-When are sports prediction markets most reliable, and what game and market conditions explain differences in their accuracy? To help answer our group’s question, I examined how prediction accuracy varies across four sports: basketball (NBA), football (NFL), tennis (ATP and WTA), and mixed martial arts (UFC). My findings can also be found in the [group report.](https://shanejasonviola.github.io/STA9750-2026-FALL/summary_report.html) 
+When are sports prediction markets most reliable, and what game and market conditions explain differences in their accuracy? To help answer our group’s question, I examined how prediction accuracy varies across four sports: basketball (NBA), football (NFL), tennis (ATP and WTA), and mixed martial arts (UFC). My findings can also be found here in the [group report.](https://shanejasonviola.github.io/STA9750-2026-FALL/summary_report.html) 
 
 ## Task 0 — Data Sources and Setup
 
@@ -62,7 +62,7 @@ When are sports prediction markets most reliable, and what game and market condi
 
 ### 0.1 Data Sources and Study Configuration
 
-Kalshi provided market prices and settlement results while ESPN provided start times and a record of who won.
+Kalshi provided market prices and settlement results, while ESPN provided start times and a record of who won.
 
 I collected prices for both sides of each matchup at different times to support our group’s analysis. For my individual analysis, I selected one contract per event at approximately one hour before the start to avoid double-counting.
 
@@ -786,7 +786,7 @@ show_table(
 
 ### 2.1 Historical Kalshi Coverage
 
-Two contracts can describe the same game, so I counted events and contracts separately, before any filtering.
+Two contracts can describe the same game, so I counted events and contracts separately before filtering.
 
 ```{r}
 #| label: market-coverage
@@ -2399,7 +2399,7 @@ The highest average confidence was `r sprintf("%.1f%%", max(confidence_summary$M
 
 ### 4.1 Measuring Prediction Accuracy
 
-I used the Brier score: the average squared gap between the predicted probability and the result, where a win is 1 and a loss is 0. Lower is better, 0 is perfect and 1 is the worst possible.
+I used the Brier score: the average squared gap between the predicted probability and the result, where a win is 1 and a loss is 0. Lower scores are better. A score of 0 is perfect and 1 is the worst possible score.
 
 $$
 \text{Brier Score} =
@@ -2465,9 +2465,9 @@ stopifnot(
 
 ### 4.3 Confidence Intervals
 
-The largest sport has about `r round(max(full_brier_summary$Events) / min(full_brier_summary$Events))` times as many scored events as the smallest, so I needed to know how much each score could move with a different sample. I used the bootstrap: redraw the events with replacement and recompute the score.
+The largest sample has about `r round(max(full_brier_summary$Events) / min(full_brier_summary$Events))` times as many scored events as the smallest, so I needed to know how much each score could move with a different sample. I used the bootstrap: redraw the events with replacement and recompute the score.
 
-For basketball and football I resampled games. For tennis and MMA I resampled whole tournaments and fight cards, because matches in the same event share conditions and aren’t independent.
+For basketball and football I sampled games. For tennis and MMA I resampled whole tournaments and fight cards, because matches in the same event share conditions and aren’t independent.
 
 ```{r}
 #| label: bootstrap-setup
