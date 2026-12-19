@@ -1,7 +1,7 @@
 ---
 title: "Beat the Odds"
 subtitle: "STA 9750 Final Group Summary Report"
-# author: "Add team members here"
+# author: "Shane Jason Viola, Mai Anh Tran, Kimberly Jonas, Lydia Mei"
 lang: en
 format:
   html:
@@ -51,7 +51,7 @@ format:
 
 # Overarching Question
 
-Prediction markets such as Kalshi allow participants to trade contracts based on real-world events. Market prices can be interpreted as the implied probability that an event will occur, reflecting the expectations of market participants. As these markets become increasingly popular, particularly in sports, it has become important to evaluate the reliability of the predictions. Although market prices provide indications of outcome results, it is not a guaranteed and accurate forecast. Understanding sport characteristics, competition structure, and market activity can help identify the conditions that impact market movement
+Prediction markets such as Kalshi allow participants to trade contracts based on real-world events. Market prices can be interpreted as the implied probability that an event will occur, reflecting the expectations of market participants. As these markets become increasingly popular, particularly in sports, it has become important to evaluate the reliability of the predictions. Although market prices provide indications of outcome results, they are not guaranteed to be accurate. Understanding sport characteristics, competition structure, and market activity can help identify the conditions that impact market movement.
 
 This project investigates the overarching question: [When are sports prediction markets most reliable, and what game and market conditions explain differences in their accuracy?]{.question} The analysis focuses on four sports: Basketball (NBA), Football (NFL), Tennis (ATP and WTA), and Mixed Martial Arts (UFC). To investigate the overarching question, four specific research questions examined the two groups of factors.
 
@@ -80,27 +80,33 @@ Although these studies contribute towards understanding prediction market accura
 
 # Data Sources
 
-The primary data source was the Kalshi API, which provided event information and historic market prices. Event data included details such as event tickers, market creation times, market closing times, event results, completion statuses, and market titles. These variables helped identify participating teams or players and determine event outcomes. Historical market price data provided hourly and minute prices. Market prices were used as the implied probability and were compared with actual outcomes across different time intervals.
+The primary data source was the Kalshi API, which provided event information and historical market prices. Event data included details such as event tickers, event results, completion statuses, and market titles. These variables helped identify participating teams or players, distinguish individual contracts, and determine market outcomes.
 
-A limitation of the Kalshi data was the absence of actual event start times, which were necessary to identify market prices at specific cutoff times. To address this, ESPN API endpoints were used to retrieve event start times and were matched to the corresponding Kalshi records.
+Historical price records contained the closest one-minute candlestick observation to the 1-2 hour window before the event start time. Market prices were used as the implied probability and were compared against actual sporting outcomes across different time intervals.
 
-While joining the data, some Kalshi records could not be matched to the ESPN data. Some unmatched records were a result of canceled events that contained Kalshi market prices, but no corresponding ESPN start time. Despite these limitations, all four datasets achieved match rates of at least 80%.
+The dataset contained 11,235 unique events with 22,470 total markets across all four sports. After passing all the validation checks, over 510,000 valid price records were retained.
 
-An additional limitation applied to UFC events. ESPN provided the same start time for fights on the same event card. Therefore, cutoff prices were based on the overall event start time, rather than each individual fight. 
+![](figures/summary/data_sources_table.png){width="100%" fig-align="center" fig-alt="Unique sporting events, markets and historical price records by sport"}
+
+A limitation of the Kalshi data was the absence of actual event start times, which were necessary to identify market prices at specific cutoff times. To address this, ESPN API endpoints were used to retrieve event start times.
+
+While joining the data, some Kalshi records could not be matched to the ESPN data. These unmatched records included canceled events and other records without a corresponding ESPN competition. Therefore, some markets were excluded from the final analysis and match rates varied across the four sports.
+
+An additional limitation applied to UFC events. ESPN provided the same start time for individual fights on the same event card. Therefore, cutoff prices were based on the overall event start time, rather than each individual fight. These limitations should be considered when interpreting the results.
 
 # Specific Questions
 
-## Specific Question 1: How Does Prediction Accuracy Vary between Sports
+## Specific Question 1: How Does Prediction Accuracy Vary between Sports?
 
 [Individual report · Shane Jason Viola](https://shanejasonviola.github.io/STA9750-2026-FALL/individual_report.html)
 
 ### Methodology
 
-To determine how predictions accuracy varies across sports, pre-event predictions from the NBA, NFL, UFC, and tennis (ATP and WTA) were evaluated using Kalshi market prices recorded an hour before each event’s start time. Prediction accuracy was measured using the Brier score, which evaluates the difference between predicted probability and actual outcome. A score of 0 indicates perfect prediction, while a score of 1 represents the worst possible prediction. A 50/50 probability forecast served as the baseline comparison, with a Brier score of 0.25. Each sport’s percentage improvement was calculated as the reduction in Brier score relative to this baseline.
+To determine how prediction accuracy varies across sports, pre-event predictions from the NBA, NFL, UFC, and tennis (ATP and WTA) were evaluated using Kalshi market prices recorded an hour before each event’s start time. Prediction accuracy was measured using the Brier score, which evaluates the difference between predicted probability and actual outcome. A score of 0 indicates perfect prediction, while a score of 1 represents the worst possible prediction. A 50/50 probability forecast served as the baseline comparison, with a Brier score of 0.25. Each sport’s percentage improvement was calculated as the reduction in Brier score relative to this baseline.
 
 ### Results and Interpretation
 
-The analysis found that all four sports performed better than the 50/50 baseline, but prediction accuracy varied considerably. Tennis and Basketball recorded the lowest Brier scores of 0.1993 and 0.2026, representing improvements of 20.28% and 18.98% respectively. MMA recorded a Brier score of 0.2092, representing a 16.3% improvement, while Football obtained the highest Brier score of 0.2216, with a 11.34% improvement.
+The analysis found that all four sports performed better than the 50/50 baseline, but prediction accuracy varied considerably. Tennis and basketball recorded the lowest Brier scores of 0.1993 and 0.2026, representing improvements of 20.28% and 18.98%, respectively. MMA recorded a Brier score of 0.2092, representing a 16.30% improvement, while football had the highest Brier score of 0.2216, with an 11.34% improvement.
 
 
 ```{=html}
@@ -214,8 +220,6 @@ Overall, prediction markets were similarly accurate for favorites and underdogs,
 # Conclusion
 
 Overall, the findings demonstrate that sports prediction markets provide reliable forecasts. However, the performance varies across sports and prediction timing. NBA and tennis markets were more accurate than NFL and UFC markets, while the distinction between team and individual sports had minimal impact on the market. Prediction accuracy generally improved for all four sports closer to event start times, while the market predicted favorites and underdogs with similar overall accuracy. The results highlight that sport characteristics, prediction timing, and matchup competitiveness all provide important context for understanding forecast performance.
-
-# References
 
 # References
 
