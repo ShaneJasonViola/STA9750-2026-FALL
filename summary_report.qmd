@@ -74,7 +74,7 @@ Note: After refining the data acquisition process, additional market records and
 Before conducting the analysis, three relevant studies provided a foundation for understanding the predictive performance of sports betting and prediction
 markets.
 
-Kain and Logan (2012) in “Are Sports Betting Markets Prediction Markets? Evidence From a New Test”, examined traditional sports betting markets for NFL and NBA. They concluded that NFL predictions were more accurate than the NBA. More recently, Cotti (2026), in “Prediction Markets vs. Sportsbooks: A Comparison of NFL Forecast Accuracy” found that Kalshi produced slightly more accurate predictions than DraftKings. A third study, “Calibration in Prediction Markets: Theory and Evidence” by Kagan and Baiocchi (2026), evaluated predictive accuracy across Kalshi's market categories using the Brier score. However, all sports were grouped into a single category, limiting the ability to identify differences across individual sports.
+Kain and Logan (2014) in “Are Sports Betting Markets Prediction Markets? Evidence From a New Test”, examined traditional sports betting markets for NFL and NBA. They concluded that NFL predictions were more accurate than the NBA. More recently, Cotti (2026), in “Prediction Markets vs. Sportsbooks: A Comparison of NFL Forecast Accuracy” found that Kalshi produced slightly more accurate predictions than DraftKings. A third study, “Calibration in Prediction Markets: Theory and Evidence” by Kagan and Baiocchi (2026), evaluated predictive accuracy across Kalshi's market categories using the Brier score. However, all sports were grouped into a single category, limiting the ability to identify differences across individual sports.
 
 Although these studies contribute towards understanding prediction market accuracy, they do not establish the conditions under which sports markets are most reliable. This study builds upon prior research by examining four dimensions of predictive accuracy within Kalshi: differences across sports, team versus individual competitions, effects of prediction timing, and favorites versus underdogs.
 
@@ -138,7 +138,7 @@ These findings suggest that whether a sport involves teams or individual partici
 
 ### Methodology
 
-This specific question examines whether the timing of a prediction influences its accuracy. This analysis investigates if the availability of information over time affects prediction market performance, and if prediction markets become more reliable as additional information is incorporated into market prices.
+This analysis investigates if the availability of information over time affects prediction market performance, and if prediction markets become more reliable as additional information is incorporated into market prices.
 
 Predictions were grouped into four time windows: one week (168 hours) to 72 hours before the event, 72 to 24 hours before the event, within the final 24 hours, and during live competition. Predictions with an implied probability of 50% or greater were classified as “yes”, while predictions below 50% were classified as a “no”. Accuracy was calculated as the percentage of predictions that correctly matched the outcome.
 
@@ -198,7 +198,7 @@ Overall, prediction markets were similarly accurate for favorites and underdogs,
 
 - **Prediction Timing:** Timing significantly affected accuracy across all four sports. Predictions generally improved as events approached, with the greatest improvements during live competition, highlighting the importance of real-time information.
 
-- **Favorites vs. Underdogs:** Both demonstrated similar overall accuracy. However, markets underestimated underdogs in moderate matchups, where actual win rates exceeded predicted probabilities by 10 percentage points.
+- **Favorites vs. Underdogs:** Favorites and underdogs demonstrated similar overall accuracy, but calibration varied across matchup types. The most notable deviation occurred in the Competitive confidence tier, suggesting that markets struggle more when evaluating closely matched competitors.
 
 # Future Work
 
@@ -217,8 +217,10 @@ Overall, the findings demonstrate that sports prediction markets provide reliabl
 
 # References
 
-- Kain, K. J., & Logan, T. D. (2014). [Are Sports Betting Markets Prediction Markets? Evidence From a New Test](https://ideas.repec.org/a/sae/jospec/v15y2014i1p45-63.html). *Journal of Sports Economics*, 15(1), 45–63.
-- Cotti, D. (2026). [Prediction Markets vs. Sportsbooks: A Comparison of NFL Forecast Accuracy](https://scholarship.claremont.edu/cmc_theses/4214). CMC Senior Theses, 4214. Claremont McKenna College.
-- Kagan, N., & Baiocchi, R. (2026). [Calibration in Prediction Markets: Theory and Evidence](https://kalshi.com/research/publications/calibration). Kalshi Research Working Paper, August 2026.
-- Kalshi. [Kalshi API Documentation](https://docs.kalshi.com/): market listings, prices and settlements.
-- ESPN. Scoreboard endpoints at `site.api.espn.com/apis/site/v2/sports`: event start times and results.
+# References
+
+- Kain & Logan (2014). [Are Sports Betting Markets Prediction Markets? Evidence From a New Test](https://ideas.repec.org/a/sae/jospec/v15y2014i1p45-63.html).
+- Cotti (2026). [Prediction Markets vs. Sportsbooks: A Comparison of NFL Forecast Accuracy](https://scholarship.claremont.edu/cmc_theses/4214).
+- Kagan & Baiocchi (2026). [Calibration in Prediction Markets: Theory and Evidence](https://kalshi.com/research/publications/calibration).
+- [Kalshi API Documentation](https://docs.kalshi.com/).
+- ESPN scoreboard API: `site.api.espn.com/apis/site/v2/sports`.
