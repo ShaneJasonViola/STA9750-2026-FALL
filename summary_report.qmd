@@ -215,3 +215,10 @@ Overall, prediction markets were similarly accurate for favorites and underdogs,
 
 Overall, the findings demonstrate that sports prediction markets provide reliable forecasts. However, the performance varies across sports and prediction timing. NBA and tennis markets were more accurate than NFL and UFC markets, while the distinction between team and individual sports had minimal impact on the market. Prediction accuracy generally improved for all four sports closer to event start times, while the market predicted favorites and underdogs with similar overall accuracy. The results highlight that sport characteristics, prediction timing, and matchup competitiveness all provide important context for understanding forecast performance.
 
+# References
+
+- Kain, K. J., & Logan, T. D. (2014). [Are Sports Betting Markets Prediction Markets? Evidence From a New Test](https://ideas.repec.org/a/sae/jospec/v15y2014i1p45-63.html). *Journal of Sports Economics*, 15(1), 45–63.
+- Cotti, D. (2026). [Prediction Markets vs. Sportsbooks: A Comparison of NFL Forecast Accuracy](https://scholarship.claremont.edu/cmc_theses/4214). CMC Senior Theses, 4214. Claremont McKenna College.
+- Kagan, N., & Baiocchi, R. (2026). [Calibration in Prediction Markets: Theory and Evidence](https://kalshi.com/research/publications/calibration). Kalshi Research Working Paper, August 2026.
+- Kalshi. [Kalshi API Documentation](https://docs.kalshi.com/): market listings, prices and settlements.
+- ESPN. Scoreboard endpoints at `site.api.espn.com/apis/site/v2/sports`: event start times and results.
