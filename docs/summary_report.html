@@ -4028,7 +4028,8 @@ main .question {color:#014737;font-weight:700}
 .metric.actual i::before {background:#007653}
 .comparison small {display:block;color:#475866;line-height:1.45;margin-top:1rem}
 @media(max-width:520px){.metric {grid-template-columns:5.7rem 1fr 3.4rem;font-size:.85rem;gap:.3rem} #title-block-header h1 {font-size:2.2rem}}
-@media print { .comparison, #title-block-header {print-color-adjust:exact;-webkit-print-color-adjust:exact} #TOC,nav,.anchorjs-link {display:none!important} main p {orphans:3;widows:3} }
+@media print { .comparison, ... main p {orphans:3;widows:3} }
+#title-block-header .quarto-title-meta {grid-template-columns: 1fr !important;}
 </style>
 
 
@@ -4090,7 +4091,7 @@ main .question {color:#014737;font-weight:700}
 <div class="quarto-title-meta">
 
     <div>
-    <div class="quarto-title-meta-heading">Author</div>
+    <div class="quarto-title-meta-heading">Authors</div>
     <div class="quarto-title-meta-contents">
              <p>Shane Jason Viola, Mai Anh Tran, Kimberly Jonas, Lydia Mei </p>
           </div>
