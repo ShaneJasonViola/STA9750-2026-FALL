@@ -1,7 +1,7 @@
 ---
 title: "Beat the Odds"
 subtitle: "STA 9750 Final Group Summary Report"
-# author: "Shane Jason Viola, Mai Anh Tran, Kimberly Jonas, Lydia Mei"
+author: "Shane Jason Viola, Mai Anh Tran, Kimberly Jonas, Lydia Mei"
 lang: en
 format:
   html:
